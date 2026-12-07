@@ -103,8 +103,11 @@ day.set('12月7日(月)');
 day.set('12月8日(火)', { direction: 'up' });   // a later day: all of it slides up
 ```
 
-With `type: 'string'`, runs of digits inside the text line up by place from the
-right, like a number, so `'12月9日'` → `'12月10日'` changes only the day.
+With `type: 'string'`, the new text is lined up with the old one so that only
+what really changed moves: text that is still there stays put, runs of digits line
+up by place from the right like a number, and only what lies between rolls. So
+`'12月9日'` → `'12月10日'` changes only the day, and `'2–3限'` → `'4限'` rolls the 3
+to a 4 while `2–` leaves and `限` stays.
 
 ### `.configure(options)`
 
@@ -166,7 +169,9 @@ options（すべて省略可。他のオプション名は存在しないので�
     time は値に「秒数」を渡すと、1時間未満は M:SS、1時間以上は H:MM:SS で表示する
     （カウントダウン・タイマー向け。桁の位で比較するので 10:00 → 9:59 も正しく動く）。
     string は文字ごとに独立して比較される（大小比較ができない文字列向け。日本語や絵文字も可）。
-    文字列の中の数字の並びは数値と同じく右からそろえるので、'12月9日' → '12月10日' は日だけが動く。
+    前の文字列と並べて比べ、残っている文字はそのまま、数字の並びは数値と同じく右からそろえ、
+    その間の違う部分だけが動く（'12月9日' → '12月10日' は日だけ、'2–3限' → '4限' は 3→4 と
+    「2–」が抜けるだけで「限」は動かない）。
   - decimals: number（既定 0）— type:'decimal' のときの小数桁数
   - bounce: boolean（既定 true）— true=バネのようなオーバーシュート、false=イージングのみ
   - stagger: number, ms（既定 40）— 変化した桁ごとの左→右の遅延

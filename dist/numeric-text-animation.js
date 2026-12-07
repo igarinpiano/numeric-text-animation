@@ -73,6 +73,47 @@ function parseTime(s) {
   });
   return tokens;
 }
+function alignStrings(a, b) {
+  const runs = (s) => (s.match(/\d+|\D+/gu) || []).map((text) => ({ text, digit: /\d/u.test(text[0]) }));
+  const A = runs(a), B = runs(b);
+  const same = (x, y) => x.digit ? y.digit : !y.digit && x.text === y.text;
+  const n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      L[i][j] = same(A[i - 1], B[j - 1]) ? L[i - 1][j - 1] + 1 : Math.max(L[i - 1][j], L[i][j - 1]);
+    }
+  }
+  const pairs = [];
+  for (let i = n, j = m; i > 0 && j > 0; ) {
+    if (same(A[i - 1], B[j - 1]) && L[i][j] === L[i - 1][j - 1] + 1) {
+      pairs.push([i - 1, j - 1]);
+      i--;
+      j--;
+    } else if (L[i - 1][j] >= L[i][j - 1]) i--;
+    else j--;
+  }
+  pairs.reverse();
+  const oldT = [], newT = [];
+  const between = (g, a0, a1, b0, b1) => {
+    [...A.slice(a0, a1).map((r) => r.text).join("")].forEach((ch, i) => oldT.push({ key: `g${g}c${i}`, ch }));
+    [...B.slice(b0, b1).map((r) => r.text).join("")].forEach((ch, i) => newT.push({ key: `g${g}c${i}`, ch }));
+  };
+  const matched = (k, run, out) => {
+    const cs = [...run.text];
+    cs.forEach((ch, x) => out.push({ key: run.digit ? `m${k}d${cs.length - 1 - x}` : `m${k}c${x}`, ch }));
+  };
+  let pa = 0, pb = 0;
+  pairs.forEach(([i, j], k) => {
+    between(k, pa, i, pb, j);
+    matched(k, A[i], oldT);
+    matched(k, B[j], newT);
+    pa = i + 1;
+    pb = j + 1;
+  });
+  between(pairs.length, pa, n, pb, m);
+  return [oldT, newT];
+}
 function toNumber(v) {
   return typeof v === "string" ? +v.replace(/,/g, "") : +v;
 }
@@ -360,9 +401,17 @@ var NumericText = class _NumericText {
     const stagger = this._adaptive ? this._stagger * (D / baseD) : this._stagger;
     const newFmt = this._format(newVal);
     const oldFmt = this._format(oldVal);
-    const newTokens = this._parse(newFmt);
+    let newTokens, oldTokens;
+    if (this._type === "string") {
+      [oldTokens, newTokens] = alignStrings(oldFmt, newFmt);
+      const slots = [...this._slotMap.values()];
+      if (slots.length === oldTokens.length) this._slotMap = new Map(oldTokens.map((t, i) => [t.key, slots[i]]));
+    } else {
+      newTokens = this._parse(newFmt);
+      oldTokens = this._parse(oldFmt);
+    }
     const newKeys = new Set(newTokens.map((t) => t.key));
-    const oldMap = new Map(this._parse(oldFmt).map((t) => [t.key, t]));
+    const oldMap = new Map(oldTokens.map((t) => [t.key, t]));
     const isNum = this._type !== "string";
     const globalUp = direction ? direction === "up" : isNum ? toNumber(newVal) > toNumber(oldVal) : null;
     const changed = /* @__PURE__ */ new Set();
