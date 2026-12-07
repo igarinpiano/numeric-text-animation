@@ -482,7 +482,8 @@ var NumericText = class _NumericText {
       const prevCh = slot._ch ?? oldMap.get(key)?.ch ?? "";
       const up = globalUp !== null ? globalUp : ch.codePointAt(0) > (prevCh.codePointAt(0) ?? 0);
       const redirect = wasMoving.has(key);
-      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, isNew, delay: redirect ? 0 : staggerIdx++ * stagger });
+      const morph = redirect && now - (slot._since ?? -Infinity) < Math.min(100, D * 0.4);
+      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, morph, isNew, delay: redirect ? 0 : staggerIdx++ * stagger });
     }
     const oldKeys = [...oldMap.keys()];
     const ghosts = [...el.children].filter((c) => c.classList && c.classList.contains("nt-ghost"));
@@ -526,7 +527,12 @@ var NumericText = class _NumericText {
     };
     const MAX_OUT = 2;
     for (const w of work) {
-      const { slot, ch, dir, delay, redirect, key } = w;
+      const { slot, ch, dir, delay, redirect, key, morph } = w;
+      if (morph) {
+        slot._face.textContent = ch;
+        slot._ch = ch;
+        continue;
+      }
       if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), dir, delay, redirect);
       const out = [...slot.querySelectorAll(":scope > .nt-out")];
       for (const f2 of out.slice(0, Math.max(0, out.length - MAX_OUT))) {
@@ -537,6 +543,7 @@ var NumericText = class _NumericText {
       const f = slot.appendChild(face(ch));
       slot._face = f;
       slot._ch = ch;
+      slot._since = now + delay;
       const t = { duration: D, delay, fill: "both" };
       if (redirect || !this._bounce) anims.push([f, [{ transform: ty(dir * T) }, { transform: ty(0) }], { ...t, easing: EASE_V }]);
       else anims.push([f, springFrames(dir, T, 1), { ...t, easing: "linear" }]);
