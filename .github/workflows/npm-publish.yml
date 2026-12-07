@@ -14,6 +14,12 @@
 #
 # 自動トリガーは無し。GitHub → Actions → このワークフロー → Run workflow の
 # ボタン操作でのみ実行する。公開されるバージョンは package.json の version。
+#
+# 公開に成功すると、そのコミットに v<version> のタグ（注釈なし）を付けて push する
+# （tag ジョブ）。そのバージョンがすでに npm にあるときは公開を飛ばし、npm が記録
+# している公開元のコミット（gitHead）にタグだけを付ける。だから何度実行しても同じ
+# 結果になり、タグを付け忘れたバージョンも後から付けられる。同名のタグがすでに別の
+# コミットを指しているときは動かさずに失敗させる。
 
 name: Publish to npm
 
@@ -32,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      published: ${{ steps.npm.outputs.published }}
+      githead: ${{ steps.npm.outputs.githead }}
     steps:
       - uses: actions/checkout@v7
       - id: ver
@@ -46,8 +54,23 @@ jobs:
           fi
           echo "version=$pkg_version" >> "$GITHUB_OUTPUT"
 
+      # すでに npm にあるバージョンか。あれば公開を飛ばし、公開元のコミットを控える。
+      - id: npm
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          if npm view "$name@$VERSION" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "githead=$(npm view "$name@$VERSION" gitHead 2>/dev/null)" >> "$GITHUB_OUTPUT"
+            echo "::notice::$name@$VERSION はすでに npm にあるので公開は飛ばし、タグだけを確かめます。"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
     needs: check-version
+    if: needs.check-version.outputs.published != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,3 +102,43 @@ jobs:
           unset NODE_AUTH_TOKEN
           unset NPM_CONFIG_USERCONFIG
           npm publish --access public --provenance
+
+  # 公開したコミットに v<version> のタグを付ける。公開を飛ばしたときは npm の gitHead に付ける。
+  tag:
+    needs: [check-version, publish]
+    if: ${{ always() && needs.check-version.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # タグの push に必要
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # gitHead が HEAD より前のコミットでもタグを付けられるように
+      - name: Tag v${{ needs.check-version.outputs.version }}
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          PUBLISHED: ${{ needs.check-version.outputs.published }}
+          GITHEAD: ${{ needs.check-version.outputs.githead }}
+        run: |
+          tag="v$VERSION"
+          if [ "$PUBLISHED" = "true" ]; then
+            commit="$GITHEAD"
+            if [ -z "$commit" ]; then
+              echo "::error::npm に $VERSION の公開元コミット（gitHead）が記録されていないので、タグを付けられません。手で付けてください。"
+              exit 1
+            fi
+          else
+            commit="$GITHUB_SHA"
+          fi
+          existing="$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)"
+          if [ -n "$existing" ]; then
+            if [ "$(git rev-parse "$existing^{commit}")" = "$(git rev-parse "$commit^{commit}")" ]; then
+              echo "::notice::$tag はすでに $commit に付いています。"
+              exit 0
+            fi
+            echo "::error::$tag はすでに別のコミット（$existing）を指しています。動かさずに止めます。"
+            exit 1
+          fi
+          git tag "$tag" "$commit"
+          git push origin "refs/tags/$tag"
+          echo "::notice::$tag を $commit に付けました。"

@@ -16,7 +16,7 @@ npm run dev      # same build, but --watch
 
 There is no test suite and no lint config in this repo — don't invent `npm test`/`npm run lint` commands or assume CI runs them. Verify behavior by exercising the demo pages in a browser (see below).
 
-Publishing to npm is manual only: GitHub Actions workflow `.github/workflows/npm-publish.yml` is `workflow_dispatch`-only (no push/tag trigger) and uses OIDC Trusted Publishing, not a token. It builds `dist/` from source as part of the publish job, so `dist/` does not strictly need to be committed up to date for a release to work — but it currently is committed, so keep it in sync with `src/` when you change source (`npm run build`) rather than leaving it stale.
+Publishing to npm is manual only: GitHub Actions workflow `.github/workflows/npm-publish.yml` is `workflow_dispatch`-only (no push/tag trigger) and uses OIDC Trusted Publishing, not a token. Run it on `main` once `package.json` has the new version: after a successful publish its `tag` job pushes a lightweight `v<version>` tag on the published commit, so nobody has to push the tag by hand. If the version is already on npm it skips publishing and only makes sure the tag is on the commit npm recorded (`gitHead`), so it is safe to re-run; it refuses to move a tag that points elsewhere. It builds `dist/` from source as part of the publish job, so `dist/` does not strictly need to be committed up to date for a release to work — but it currently is committed, so keep it in sync with `src/` when you change source (`npm run build`) rather than leaving it stale.
 
 ## Local preview / manual testing
 
