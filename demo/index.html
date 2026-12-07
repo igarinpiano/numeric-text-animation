@@ -157,7 +157,7 @@ footer .right{margin-left:auto}
 <header class="hero">
   <div class="masthead">
     <h1>NumericText.js</h1>
-    <span class="version">0.4.0</span>
+    <span class="version">0.5.0</span>
     <nav>
       <a href="https://github.com/igarinpiano/numeric-text-animation">GitHub</a>
       <a href="https://www.npmjs.com/package/numeric-text-animation">npm</a>
@@ -201,7 +201,12 @@ footer .right{margin-left:auto}
         <legend>Motion</legend>
         <div class="row"><label for="in-bounce"><code>bounce</code></label><input type="checkbox" id="in-bounce"><output></output></div>
         <div class="row"><label for="in-blur"><code>blur</code></label><input type="range" id="in-blur" min="0" max="0.2" step="0.01"><output id="out-blur"></output></div>
-        <div class="row"><label for="in-fade"><code>fade</code></label><input type="checkbox" id="in-fade"><output></output></div>
+        <div class="row" id="row-fade"><label for="in-fade"><code>fade</code></label><input type="checkbox" id="in-fade"><output></output></div>
+        <div class="row"><span class="name"><code>clip</code></span>
+          <span class="seg" id="seg-clip" role="group" aria-label="clip">
+            <button data-v="none" aria-pressed="true">None</button><button data-v="soft" aria-pressed="false">Soft</button><button data-v="hard" aria-pressed="false">Hard</button>
+          </span>
+          <p class="hint">How a moving glyph is cut off. None: not at all, as in SwiftUI (it always cross-fades). Soft: faded just beyond the line. Hard: cut at the line.</p></div>
       </fieldset>
 
       <fieldset>
@@ -307,7 +312,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 /* ── state ─────────────────────────────────────────────────────────── */
 const DEFAULTS = {
   type: 'integer', decimals: 2, pre: '', suf: '',
-  bounce: true, stagger: 40, duration: 400, adaptive: true, minDuration: 200, blur: 0.06, fade: true,
+  bounce: true, stagger: 40, duration: 400, adaptive: true, minDuration: 200, blur: 0.06, fade: true, clip: 'none',
   direction: 'auto', value: 12580, font: 'system',
 };
 const state = { ...DEFAULTS };
@@ -316,9 +321,9 @@ const START = { integer: 12580, decimal: 3.14159, time: 605, string: '東京駅'
 const TYPE_FONT = { integer: 'system', decimal: 'mono', time: 'system', string: 'system' };
 
 const apiOptions = (s) => ({ type: s.type, decimals: s.decimals, bounce: s.bounce, stagger: s.stagger, duration: s.duration,
-  adaptive: s.adaptive, minDuration: s.minDuration, blur: s.blur, fade: s.fade, pre: s.pre, suf: s.suf });
+  adaptive: s.adaptive, minDuration: s.minDuration, blur: s.blur, fade: s.fade, clip: s.clip, pre: s.pre, suf: s.suf });
 const motionOptions = (s) => ({ bounce: s.bounce, stagger: s.stagger, duration: s.duration, adaptive: s.adaptive,
-  minDuration: s.minDuration, blur: s.blur, fade: s.fade });
+  minDuration: s.minDuration, blur: s.blur, fade: s.fade, clip: s.clip });
 
 /* ── the number ────────────────────────────────────────────────────── */
 const stageEl = $('#stage-value');
@@ -486,7 +491,7 @@ $('#types').addEventListener('click', (e) => {
 });
 
 /* ── presets ───────────────────────────────────────────────────────── */
-const base = { pre: '', suf: '', bounce: true, stagger: 40, duration: 400, adaptive: true, minDuration: 200, blur: 0.06, fade: true, direction: 'auto' };
+const base = { pre: '', suf: '', bounce: true, stagger: 40, duration: 400, adaptive: true, minDuration: 200, blur: 0.06, fade: true, clip: 'none', direction: 'auto' };
 const PRESETS = [
   ['Odometer', { ...base, type: 'integer', value: 12580 }],
   ['Price', { ...base, type: 'integer', pre: '¥', stagger: 28, duration: 340, value: 14800 }],
@@ -495,7 +500,7 @@ const PRESETS = [
   ['Stations', { ...base, type: 'string', direction: 'up', stagger: 35, duration: 420, value: '東京駅' }],
   ['Slow motion', { ...base, type: 'integer', stagger: 120, duration: 1200, adaptive: false, blur: 0.1, value: 8888 }],
   ['Snappy', { ...base, type: 'integer', bounce: false, stagger: 8, duration: 180, minDuration: 100, blur: 0, value: 42 }],
-  ['Plain', { ...base, type: 'integer', bounce: false, stagger: 0, duration: 300, blur: 0, fade: false, value: 1000 }],
+  ['Plain', { ...base, type: 'integer', bounce: false, stagger: 0, duration: 300, blur: 0, fade: false, clip: 'hard', value: 1000 }],
 ];
 const presetsEl = $('#presets');
 for (const [name, p] of PRESETS){
@@ -557,6 +562,12 @@ function segmented(sel, key, after){
   });
 }
 segmented('#seg-direction', 'direction');
+segmented('#seg-clip', 'clip', () => { showFadeRow(); applyMotion(); });
+// With clip: 'none' the library always cross-fades, so the fade switch has no say.
+function showFadeRow(){
+  $('#row-fade').classList.toggle('off', state.clip === 'none');
+  $('#in-fade').disabled = state.clip === 'none';
+}
 segmented('#seg-font', 'font', () => { showFont(); fit(state.value); });
 
 // Condensed is the one face that isn't on the device: fetched the first time it is chosen.
@@ -574,6 +585,8 @@ function showFont(){
 }
 
 function syncControls(){
+  document.querySelectorAll('#seg-clip button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === state.clip)));
+  showFadeRow();
   for (const [key, [inp, out, fmt]] of Object.entries(sliders)){ $(inp).value = state[key]; $(out).textContent = fmt(state[key]); }
   for (const [key, sel] of Object.entries(switches)) $(sel).checked = state[key];
   $('#in-pre').value = state.pre;
@@ -598,9 +611,11 @@ function highlightJS(code){
   }
   return out + esc(code.slice(last));
 }
+// Attributes first: the tag pass only matches escaped "&lt;", so it never reaches into the
+// spans the attribute pass has just added (the other way round, it recoloured their class="…").
 const highlightMarkup = (s) => esc(s)
-  .replace(/(&lt;\/?[\w-]+)/g, '<span class="tok-kw">$1</span>')
-  .replace(/([\w-]+)=("[^"]*")/g, '<span class="tok-prop">$1</span>=<span class="tok-str">$2</span>');
+  .replace(/([\w-]+)=("[^"]*")/g, '<span class="tok-prop">$1</span>=<span class="tok-str">$2</span>')
+  .replace(/(&lt;\/?[\w-]+)/g, '<span class="tok-kw">$1</span>');
 
 function optionList(s){
   const o = [`type: ${lit(s.type)}`];
@@ -611,7 +626,8 @@ function optionList(s){
   if (!s.adaptive) o.push('adaptive: false');
   else if (s.minDuration !== 200) o.push(`minDuration: ${s.minDuration}`);
   if (s.blur !== 0.06) o.push(`blur: ${s.blur}`);
-  if (!s.fade) o.push('fade: false');
+  if (!s.fade && s.clip !== 'none') o.push('fade: false');
+  if (s.clip !== 'none') o.push('clip: ' + lit(s.clip));
   if (s.pre) o.push(`pre: ${lit(s.pre)}`);
   if (s.suf) o.push(`suf: ${lit(s.suf)}`);
   return o;
@@ -638,7 +654,8 @@ function genAttrs(s){
   if (!s.adaptive) a.push('data-nt-adaptive="false"');
   else if (s.minDuration !== 200) a.push(`data-nt-min-duration="${s.minDuration}"`);
   if (s.blur !== 0.06) a.push(`data-nt-blur="${s.blur}"`);
-  if (!s.fade) a.push('data-nt-fade="false"');
+  if (!s.fade && s.clip !== 'none') a.push('data-nt-fade="false"');
+  if (s.clip !== 'none') a.push('data-nt-clip="' + s.clip + '"');
   if (s.pre) a.push(`data-nt-pre="${s.pre}"`);
   if (s.suf) a.push(`data-nt-suf="${s.suf}"`);
   return `<span ${a.join(' ')}>${s.value}</span>\n\n<script type="module">\n  import NumericText from 'numeric-text-animation';\n  NumericText.autoInit('[data-nt]');\n<\/script>`;
@@ -695,6 +712,7 @@ function loadFromURL(){
   if (!q.has('font')) state.font = TYPE_FONT[state.type] || 'system';
   if (!['system', 'mono', 'serif', 'condensed'].includes(state.font)) state.font = 'system';
   if (!['auto', 'up', 'down'].includes(state.direction)) state.direction = 'auto';
+  if (!['none', 'soft', 'hard'].includes(state.clip)) state.clip = 'none';
   if (state.type !== 'string') state.value = q.has('value') ? +q.get('value') || 0 : START[state.type];
   state.value = normalise(state.value);
 }
