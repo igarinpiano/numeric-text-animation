@@ -67,15 +67,17 @@ nt.set(14800);
 | `adaptive` | `boolean` | `true` | shorten the duration toward `minDuration` when values arrive faster than `duration`, so digits keep up crisply during a burst |
 | `minDuration` | `number` | `200` | floor for the adaptive duration |
 | `blur` | `number` | `0.06` | motion-blur peak as a fraction of text height — `0` disables |
-| `fade` | `boolean` | `true` | cross-fade opacity between the old and new glyph |
+| `fade` | `boolean` | `true` | cross-fade opacity between the old and new glyph (always on with `clip: 'none'`) |
+| `clip` | `'none'` \| `'soft'` \| `'hard'` | `'none'` | how a moving glyph is cut off. `'none'`: not at all — glyphs shift about half a line while they cross-fade, as in SwiftUI, and may briefly pass over the lines above and below. `'soft'`: faded out a little beyond the line. `'hard'`: cut at the edges of the line, as before 0.5 (glyphs at rest are clipped too) |
 | `decimals` | `number` | `0` | decimal places (type `'decimal'` only) |
 | `pre` | `string` | `''` | prefix e.g. `'¥'` (not animated) |
 | `suf` | `string` | `''` | suffix e.g. `'円'` (not animated) |
 
 > **Interrupting an animation is safe.** Calling `.set()` again while a previous
-> transition is still running retargets every affected digit from its current
-> position — the slide, blur and cross-fade all continue smoothly. Rapid or
-> chaotic updates never snap. With `adaptive` on (the default), a fast burst of
+> transition is still running turns the glyph that was coming in around from
+> exactly where it is — its position, opacity and blur — and sends it out, while
+> glyphs already on their way out carry on and the newest comes in. Rapid or
+> chaotic updates never snap, and the newest value always ends fully visible. With `adaptive` on (the default), a fast burst of
 > updates also runs shorter (down to `minDuration`) so the digits stay in step
 > with the incoming values instead of lagging behind.
 
@@ -112,6 +114,8 @@ to a 4 while `2–` leaves and `限` stays.
 ### `.configure(options)`
 
 Change options after construction — useful for toggling `bounce` at runtime.
+Accepts `bounce`, `stagger`, `duration`, `adaptive`, `minDuration`, `blur`,
+`fade` and `clip`.
 
 ```js
 nt.configure({ bounce: false });
@@ -129,7 +133,7 @@ Auto-initialise elements via data attributes.
 NumericText.autoInit('[data-nt]');
 ```
 
-Supported attributes: `data-nt`, `data-nt-bounce`, `data-nt-stagger`, `data-nt-duration`, `data-nt-adaptive`, `data-nt-min-duration`, `data-nt-blur`, `data-nt-fade`, `data-nt-decimals`, `data-nt-pre`, `data-nt-suf`.
+Supported attributes: `data-nt`, `data-nt-bounce`, `data-nt-stagger`, `data-nt-duration`, `data-nt-adaptive`, `data-nt-min-duration`, `data-nt-blur`, `data-nt-fade`, `data-nt-clip`, `data-nt-decimals`, `data-nt-pre`, `data-nt-suf`.
 
 ### `NumericText.observe(target, options?)`
 
@@ -182,7 +186,11 @@ options（すべて省略可。他のオプション名は存在しないので�
   - minDuration: number, ms（既定 200）— adaptive 有効時の下限
   - blur: number（既定 0.06）— 変化中の文字にかけるモーションブラーの強さ（文字の高さに
     対する比率。0 で無効）
-  - fade: boolean（既定 true）— 新旧文字のクロスフェード
+  - fade: boolean（既定 true）— 新旧文字のクロスフェード（clip: 'none' では常にオン）
+  - clip: 'none' | 'soft' | 'hard'（既定 'none'）— 動いている文字の切り抜き方。
+    'none' は切らない（SwiftUI と同じく、半行ほど動きながらクロスフェードする。動いている
+    間だけ上下の行に薄くかかることがある）。'soft' は行の少し外で柔らかく消す。'hard' は
+    行の上下でスパッと切る（0.5 より前の見た目。止まっている文字も切れる）
   - pre: string（既定 ''）— アニメーションしない接頭辞（例: '¥'）
   - suf: string（既定 ''）— アニメーションしない接尾辞（例: '円', '%'）
 
@@ -194,7 +202,7 @@ options（すべて省略可。他のオプション名は存在しないので�
     string は文字ごとのコードポイントで決まる。日付や「次の項目」など、文字列だけでは
     前後が分からないものに使う。例: day.set('12月8日(火)', { direction: 'up' })
   - .value — 現在の値（getter）
-  - .configure(options) — bounce/stagger/duration/adaptive/minDuration/blur/fade のみ
+  - .configure(options) — bounce/stagger/duration/adaptive/minDuration/blur/fade/clip のみ
     実行時に変更可能（アニメーションは発火しない）。type/decimals/pre/suf はコンストラクタ
     でのみ指定可能で、configure() では変更できない（無視される）。変えたい場合は新しい
     インスタンスを作り直すこと。
@@ -202,7 +210,7 @@ options（すべて省略可。他のオプション名は存在しないので�
 静的メソッド:
   - NumericText.autoInit(selector = '[data-nt]') — data-nt / data-nt-bounce /
     data-nt-stagger / data-nt-duration / data-nt-adaptive / data-nt-min-duration /
-    data-nt-blur / data-nt-fade / data-nt-decimals / data-nt-pre / data-nt-suf
+    data-nt-blur / data-nt-fade / data-nt-clip / data-nt-decimals / data-nt-pre / data-nt-suf
     属性を読み取って一括初期化する
   - NumericText.observe(target, options) — MutationObserver で textContent の変更を
     自動検知してアニメーションする

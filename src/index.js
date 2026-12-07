@@ -19,39 +19,42 @@ function injectStyles() {
   const s = document.createElement('style');
   s.id = STYLE_ID;
   s.textContent = `
-.nt-slot{display:inline-block;overflow:hidden;height:1em;line-height:1;will-change:transform,width}
-.nt-track{display:flex;flex-direction:column;will-change:transform,filter}
-.nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}
+.nt-slot{display:inline-block;position:relative;height:1em;line-height:1;will-change:transform,width}
+.nt-face{display:block;height:1em;line-height:1em;white-space:pre;text-align:center;will-change:transform,opacity,filter}
+.nt-out{position:absolute;left:0;right:0;top:0;pointer-events:none}
+.nt-strut{visibility:hidden}
+[data-nt-clip=hard]>.nt-slot{overflow:hidden}
+[data-nt-clip=soft]>.nt-slot{-webkit-mask:linear-gradient(transparent,#000 .2em,#000 calc(100% - .2em),transparent) 0 -.45em/100% calc(100% + .9em) no-repeat no-clip;mask:linear-gradient(transparent,#000 .2em,#000 calc(100% - .2em),transparent) 0 -.45em/100% calc(100% + .9em) no-repeat no-clip}
 .nt-ghost{pointer-events:none}`;
   document.head.appendChild(s);
 }
 
 // ── WAAPI keyframe builders ────────────────────────────────────────────────────
 
-// Spring-ish vertical slide (percent based → resolution independent). Played
-// only for a *fresh* changed character. `up` reveals the new glyph by sliding
-// the reel up; `dn` (the mirror) slides it down.
-function bounceFrames(up) {
-  return up
-    ? [
-        { transform: 'translateY(0)',      easing: 'cubic-bezier(.4,0,.55,.9)' },
-        { transform: 'translateY(-53%)',   easing: 'cubic-bezier(.3,0,.7,1)', offset: 0.62 },
-        { transform: 'translateY(-48%)',   easing: 'cubic-bezier(.3,0,.7,1)', offset: 0.78 },
-        { transform: 'translateY(-50.5%)', easing: 'ease-out',                offset: 0.91 },
-        { transform: 'translateY(-50%)' },
-      ]
-    : [
-        { transform: 'translateY(-50%)', easing: 'cubic-bezier(.4,0,.55,.9)' },
-        { transform: 'translateY(3%)',   easing: 'cubic-bezier(.3,0,.7,1)', offset: 0.62 },
-        { transform: 'translateY(-2%)',  easing: 'cubic-bezier(.3,0,.7,1)', offset: 0.78 },
-        { transform: 'translateY(.5%)',  easing: 'ease-out',                offset: 0.91 },
-        { transform: 'translateY(0)' },
-      ];
+// How far a glyph travels, in em: a full line when the slot clips ('hard',
+// 'soft'), about half of one when nothing clips ('none'), where the glyphs only
+// shift a little while they cross-fade, as in SwiftUI.
+const TRAVEL = { hard: 1, soft: 1, none: 0.55 };
+
+// Each glyph is a layer of its own: the one coming in and the one going out move
+// together, as one reel would, but independently, so either can be redirected
+// from wherever it is. `dir` is +1 when the new glyph comes up from below (the
+// value grew) and -1 when it comes down from above; `t` is the travel in em.
+// The spring overshoots and settles (offsets as fractions of the travel).
+const SPRING = [
+  { at: 0,    k: 0,     easing: 'cubic-bezier(.4,0,.55,.9)' },
+  { at: 0.62, k: -1.06, easing: 'cubic-bezier(.3,0,.7,1)' },
+  { at: 0.78, k: -0.96, easing: 'cubic-bezier(.3,0,.7,1)' },
+  { at: 0.91, k: -1.01, easing: 'ease-out' },
+  { at: 1,    k: -1 },
+];
+const ty = em => `translateY(${+em.toFixed(4)}em)`;
+function springFrames(dir, t, from) { // from: 1 for the glyph coming in, 0 for the one going out
+  return SPRING.map(({ at, k, easing }) => ({ offset: at, transform: ty(dir * t * (from + k)), ...(easing ? { easing } : {}) }));
 }
 
 // A short blur pulse that peaks while the glyph is moving fastest and clears
-// before it settles — SwiftUI's `numericText` uses the same trick, and it
-// doubles as a mask that hides the reel's face-swap when a slide is retargeted.
+// before it settles — SwiftUI's `numericText` uses the same trick.
 function blurFrames(peakPx) {
   return [
     { filter: 'blur(0px)',         offset: 0 },
@@ -196,29 +199,29 @@ function h(tag, cls) {
   return el;
 }
 
+function face(ch, cls = '') {
+  const f = h('span', 'nt-face' + cls);
+  f.textContent = ch;
+  return f;
+}
+
+// A slot is one place in the row. It keeps the glyph it shows in flow (`_face`,
+// `_ch`); glyphs on their way out are laid over it (.nt-out) until they finish.
 function staticSlot(ch) {
   const slot = h('span', 'nt-slot');
-  const face = h('span', 'nt-face');
-  face.textContent = ch;
-  slot.appendChild(face);
+  slot._face = slot.appendChild(face(ch));
+  slot._ch = ch;
   return slot;
 }
 
-function animSlot(oldCh, newCh, up, delay) {
-  const slot  = h('span', 'nt-slot');
-  const track = h('span', 'nt-track');
-  const f1    = h('span', 'nt-face');
-  const f2    = h('span', 'nt-face');
-  // up: old on top, new on bottom → slide up to reveal new
-  // dn: new on top, old on bottom → slide down to reveal new (starts at -50%)
-  if (up) { f1.textContent = oldCh; f2.textContent = newCh; }
-  else    { f1.textContent = newCh; f2.textContent = oldCh; track.style.transform = 'translateY(-50%)'; }
-  track.appendChild(f1);
-  track.appendChild(f2);
-  slot.appendChild(track);
-  slot._nt = { track, up, delay, newCh, oldCh, oldFace: up ? f1 : f2, newFace: up ? f2 : f1 };
-  return slot;
+// What a glyph looks like right now, mid-animation or at rest.
+function glyphState(f) {
+  const cs = getComputedStyle(f);
+  let y = 0;
+  if (cs.transform && cs.transform !== 'none') { try { y = new DOMMatrixReadOnly(cs.transform).m42; } catch (_) { /* ignore */ } }
+  return { y, opacity: +cs.opacity, filter: cs.filter && cs.filter !== 'none' ? cs.filter : 'blur(0px)' };
 }
+const moving = f => !!f && f.getAnimations().some(a => a.playState !== 'finished' && a.playState !== 'idle');
 
 // ── NumericText class ─────────────────────────────────────────────────────────
 
@@ -241,6 +244,11 @@ export class NumericText {
    * @param {number}  [options.blur=0.06]   motion-blur peak as a fraction of the
    *                                         text height (0 disables)
    * @param {boolean} [options.fade=true]   cross-fade opacity between old/new glyph
+   * @param {'none'|'soft'|'hard'} [options.clip='none'] how a moving glyph is
+   *        cut off: 'hard' at the edges of its 1em slot; 'soft' fading out a
+   *        little beyond them; 'none' not at all — glyphs only shift about half
+   *        a line while they cross-fade (always, whatever `fade` says), as in
+   *        SwiftUI. Glyphs at rest are clipped only with 'hard'.
    * @param {string}  [options.pre='']       prefix text (not animated)
    * @param {string}  [options.suf='']       suffix text (not animated)
    */
@@ -251,7 +259,7 @@ export class NumericText {
       type = 'integer', decimals = 0,
       bounce = true, stagger = 40, duration = 400,
       adaptive = true, minDuration = 200,
-      blur = 0.06, fade = true,
+      blur = 0.06, fade = true, clip = 'none',
       pre = '', suf = '',
     } = options;
     this._type        = type;
@@ -263,6 +271,7 @@ export class NumericText {
     this._minDuration = minDuration;
     this._blur        = blur;
     this._fade        = fade;
+    this._clip        = TRAVEL[clip] ? clip : 'none';
     this._pre         = pre;
     this._suf         = suf;
     this._value       = null;   // last set value (null = first call)
@@ -273,6 +282,7 @@ export class NumericText {
     // Ensure the container is inline-flex so slots sit side by side
     this._el.style.display = 'inline-flex';
     this._el.style.alignItems = 'baseline';
+    this._el.dataset.ntClip = this._clip;
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -319,6 +329,7 @@ export class NumericText {
       _blur:        options.blur        ?? this._blur,
       _fade:        options.fade        ?? this._fade,
     });
+    if (TRAVEL[options.clip]) this._el.dataset.ntClip = this._clip = options.clip;
   }
 
   // ── Static helpers ──────────────────────────────────────────────────────────
@@ -352,6 +363,7 @@ export class NumericText {
         minDuration: Number(d.ntMinDuration || 200),
         blur:        d.ntBlur !== undefined ? Number(d.ntBlur) : 0.06,
         fade:        d.ntFade !== 'false',
+        clip:        d.ntClip || 'none',
         decimals:    Number(d.ntDecimals || 0),
         pre:         d.ntPre  || '',
         suf:         d.ntSuf  || '',
@@ -411,13 +423,12 @@ export class NumericText {
     return this._type === 'time' ? parseTime(s) : parseNumeric(s);
   }
 
-  /** Cancel every WAAPI handle attached to a slot (idempotent). */
+  /** Cancel every WAAPI handle attached to a slot and its glyphs (idempotent). */
   _cancelSlot(slot) {
     const kill = a => { if (a) { try { a.cancel(); } catch (_) { /* ignore */ } } };
     kill(slot._flipAnim);
     kill(slot._widthAnim);
-    const nt = slot._nt;
-    if (nt) { kill(nt.anim); kill(nt.blurAnim); kill(nt.oldFaceAnim); kill(nt.newFaceAnim); }
+    for (const f of slot.children) f.getAnimations().forEach(kill);
   }
 
   _makePre() {
@@ -456,11 +467,14 @@ export class NumericText {
 
   _animate(newVal, oldVal, direction = null) {
     const el     = this._el;
-    const EASE_H = 'cubic-bezier(.4,0,.2,1)';  // horizontal slides
-    const EASE_V = 'cubic-bezier(.34,0,.64,1)'; // vertical glide (retarget)
+    const EASE_H = 'cubic-bezier(.4,0,.2,1)';  // widths and sideways moves
+    const EASE_V = 'cubic-bezier(.34,0,.64,1)'; // a glyph redirected mid-flight
     const blurR  = this._blur;
-    const fade   = this._fade;
-    const gen    = ++this._gen;               // supersedes every earlier animation
+    const clip   = this._clip;
+    const T      = TRAVEL[clip];
+    const fade   = this._fade || clip === 'none'; // glyphs that aren't clipped must cross-fade
+    const gen    = ++this._gen;                   // supersedes every earlier clean-up
+    const kill   = a => { if (a) { try { a.cancel(); } catch (_) { /* ignore */ } } };
 
     // Adaptive duration: when values arrive faster than the base duration, run
     // shorter (down to minDuration) so the digits keep up crisply instead of
@@ -496,236 +510,169 @@ export class NumericText {
     const globalUp  = direction ? direction === 'up'
       : isNum ? (toNumber(newVal) > toNumber(oldVal)) : null;
 
-    // Which characters changed?
-    const changed = new Set();
-    for (const { key, ch } of newTokens) {
-      const old = oldMap.get(key);
-      if (!old || old.ch !== ch) changed.add(key);
-    }
-
-    // ── Snapshot: old X positions + live vertical offset of anything moving ──
-    // Read the *rendered* translateY of every running track (WAAPI values show
-    // up in getComputedStyle) so a freshly-built reel can start exactly where
-    // the interrupted one was — no snap. Slots whose glyph did NOT change but
-    // were still mid-slide are queued to keep gliding to rest instead of being
-    // cut to a static glyph.
-    //
-    // Measure EVERYTHING first, then cancel. Cancelling a slot's width
-    // animation reverts it to its base width, which reflows every slot to its
-    // right — so measuring and cancelling in one pass corrupts the later slots'
-    // oldX (they get read after their left neighbours have snapped back),
-    // producing a bogus FLIP delta that snaps the spacing on a mid-flight
-    // retarget. Two passes keeps oldX honest.
-    const oldX     = new Map();
-    const carryY   = new Map();
-    const widthNow = new Map(); // live rendered width per key (for symmetric width tween)
-    const settle   = new Set();
+    // ── 1. Measure everything, then cancel ─────────────────────────
+    // Positions and live widths of every slot, and the live look of every glyph
+    // about to be replaced or dropped — before anything is cancelled, because
+    // cancelling a slot's width tween reflows every slot to its right.
+    const oldX = new Map(), widthNow = new Map(), live = new Map(), wasMoving = new Set();
     for (const [k, slot] of this._slotMap) {
-      // A slot someone else removed (observe(): textContent was overwritten)
-      // has no position to carry; measuring it would read 0 and fling every
-      // new slot in from the left edge.
       if (!slot.isConnected) continue;
       const r = slot.getBoundingClientRect();
       oldX.set(k, r.left);
       widthNow.set(k, r.width);
-      const nt = slot._nt;
-      if (nt && nt.track && nt.anim && nt.anim.playState === 'running') {
-        const tr = getComputedStyle(nt.track).transform;
-        if (tr && tr !== 'none') {
-          try { carryY.set(k, new DOMMatrixReadOnly(tr).m42); } catch (_) { /* ignore */ }
-        }
-        if (!changed.has(k) && newKeys.has(k)) settle.add(k);
+      const tok = newTokens.find(t => t.key === k);
+      if (slot._face && (!tok || tok.ch !== slot._ch)) {
+        live.set(k, glyphState(slot._face));
+        if (moving(slot._face)) wasMoving.add(k);
       }
     }
-    for (const [, slot] of this._slotMap) this._cancelSlot(slot);
+    for (const [, slot] of this._slotMap) {
+      kill(slot._flipAnim);
+      kill(slot._widthAnim);
+      slot.style.width = '';
+    }
 
-    // keys that animate = changed ∪ still-moving-but-unchanged
-    const animKeys = new Set(changed);
-    for (const k of settle) animKeys.add(k);
-
-    // Stagger index (left→right, changed chars only)
+    // ── 2. The slots of the new value ──────────────────────────────
+    // A place that is still there keeps its slot, and with it every glyph still
+    // on its way in or out. Only places that are new get a slot.
+    const newMap = new Map();
+    const work = [];
     let staggerIdx = 0;
-    const staggerMap = new Map();
-    for (const { key } of newTokens) {
-      if (changed.has(key)) staggerMap.set(key, staggerIdx++);
-    }
-
-    // ── Rebuild DOM ─────────────────────────────────────────────────
-    const preEl = [...el.children].find(c => c.dataset && c.dataset.ntFix === 'pre');
-    const sufEl = [...el.children].find(c => c.dataset && c.dataset.ntFix === 'suf');
-    // Characters leaving from an earlier round are still fading out: keep them.
-    const ghosts = [...el.children].filter(c => c.classList.contains('nt-ghost'));
-    el.innerHTML = '';
-    if (this._pre) el.appendChild(preEl || this._makePre());
-    this._slotMap.clear();
-    const animSlots = [];
-
     for (const { key, ch } of newTokens) {
-      const old = oldMap.get(key);
-      let slot;
-      if (!animKeys.has(key)) {
-        slot = staticSlot(ch);
-      } else {
-        const isSettle = settle.has(key) && !changed.has(key);
-        const oldCh = isSettle ? ch : (old?.ch ?? ' ');
-        const up = isSettle ? false
-          : (globalUp !== null ? globalUp
-            : (ch.codePointAt(0) > (old?.ch.codePointAt(0) ?? 0)));
-        const delay = (staggerMap.get(key) || 0) * stagger;
-        slot = animSlot(oldCh, ch, up, delay);
-        slot._nt.key = key;
-        slot._nt.settle = isSettle;
-        slot._nt.interrupted = carryY.has(key);
-        slot._nt.carryY = carryY.get(key);
-        // Pin the reel to the carried offset immediately so it can't flash the
-        // rest position for a frame before the WAAPI animation takes over.
-        if (slot._nt.interrupted) slot._nt.track.style.transform = `translateY(${slot._nt.carryY}px)`;
-        animSlots.push(slot);
-      }
-      el.appendChild(slot);
-      this._slotMap.set(key, slot);
+      let slot = this._slotMap.get(key);
+      const isNew = !slot;
+      if (isNew) { slot = h('span', 'nt-slot'); slot._ch = null; slot._face = null; }
+      newMap.set(key, slot);
+      if (slot._ch === ch) continue;
+      const prevCh = slot._ch ?? oldMap.get(key)?.ch ?? '';
+      const up = globalUp !== null ? globalUp : ch.codePointAt(0) > (prevCh.codePointAt(0) ?? 0);
+      // A glyph redirected mid-flight answers at once; a change from rest
+      // takes its turn in the left-to-right stagger.
+      const redirect = wasMoving.has(key);
+      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, isNew, delay: redirect ? 0 : (staggerIdx++) * stagger });
     }
-    const sufNow = this._suf ? (sufEl || this._makeSuf()) : null;
-    if (sufNow) el.appendChild(sufNow);
-
-    // ── Ghosts: characters that are gone in the new value ──────────
-    // They keep their place in the row, shrinking to nothing while they slide
-    // out and fade, so the row — and whatever stands beside it — closes up
-    // smoothly, the way a new character grows from nothing (below). Ghosts
-    // still leaving from an earlier round keep their place too.
-    const placeGhost = (g) => el.insertBefore(g, (g._before && this._slotMap.get(g._before)) || sufNow);
-    for (const g of ghosts) placeGhost(g);
+    // Places that are gone become ghosts: they stay in the row, shrinking to
+    // nothing while their glyph leaves, so whatever stands beside them closes up
+    // smoothly. Ghosts still leaving from an earlier round keep their place.
     const oldKeys = [...oldMap.keys()];
-    const ghostSlots = [];
+    const ghosts = [...el.children].filter(c => c.classList && c.classList.contains('nt-ghost'));
+    const newGhosts = [];
     oldKeys.forEach((key, i) => {
-      if (newKeys.has(key) || !oldX.has(key)) return;
-      const g = staticSlot(oldMap.get(key).ch);
-      g.classList.add('nt-ghost');
-      g._before = oldKeys.slice(i + 1).find(k => newKeys.has(k)) || null;
-      g.style.width = widthNow.get(key) + 'px';
-      placeGhost(g);
-      ghostSlots.push(g);
+      const slot = this._slotMap.get(key);
+      if (newKeys.has(key) || !slot || !slot.isConnected) return;
+      slot.classList.add('nt-ghost');
+      slot._before = oldKeys.slice(i + 1).find(k => newKeys.has(k)) || null;
+      ghosts.push(slot);
+      newGhosts.push({ slot, key });
     });
 
-    // ── Width measurement (batched reflows) ─────────────────────────
-    // Measure the new glyph's and the old glyph's natural widths *separately*
-    // so a slot can tween its width in BOTH directions — a widening digit grows
-    // and a narrowing digit shrinks, symmetrically. (Measuring with both faces
-    // shown only ever yields max(old, new), which is why widening used to jump
-    // straight to full width while narrowing animated.)
-    for (const s of animSlots) s._nt.oldFace.style.display = 'none';
-    for (const s of animSlots) { const r = s.getBoundingClientRect(); s._nW = r.width; s._h = r.height; }
-    for (const s of animSlots) s._nt.oldFace.style.display = '';
-    for (const s of animSlots) s._nt.newFace.style.display = 'none';
-    for (const s of animSlots) s._oW = s.getBoundingClientRect().width;
-    for (const s of animSlots) s._nt.newFace.style.display = '';
-    // A character that wasn't there before grows from nothing, rather than from
-    // the width of the blank it rolls in from.
-    for (const s of animSlots) if (!oldMap.has(s._nt.key)) s._oW = 0;
+    // Put the row in order, moving only what has to move (a moved node keeps
+    // its running animations).
+    const pre = this._pre ? ([...el.children].find(c => c.dataset && c.dataset.ntFix === 'pre') || this._makePre()) : null;
+    const suf = this._suf ? ([...el.children].find(c => c.dataset && c.dataset.ntFix === 'suf') || this._makeSuf()) : null;
+    const row = [...newMap.values()];
+    for (const g of ghosts) {
+      const at = g._before ? row.indexOf(newMap.get(g._before)) : -1;
+      row.splice(at < 0 ? row.length : at, 0, g);
+    }
+    const want = [pre, ...row, suf].filter(Boolean);
+    const keep = new Set(want);
+    for (const n of [...el.childNodes]) if (!keep.has(n)) n.remove();
+    want.forEach((n, i) => { if (el.childNodes[i] !== n) el.insertBefore(n, el.childNodes[i] || null); });
+    this._slotMap = newMap;
 
-    // Slots whose glyph width changes → tween the width so the row reflows
-    // smoothly either way. Start from the live width (so a retargeted, still
-    // mid-tween slot continues instead of snapping) and lock it before the FLIP
-    // measurement so FLIP sees the current layout (dx≈0 here — the width tween
-    // drives the reflow; FLIP is left to absorb shifts from added/removed
-    // digits).
-    const widthSlots = animSlots.filter(s => Math.abs(s._oW - s._nW) > 0.5);
-    for (const s of widthSlots) {
-      s._startW = widthNow.has(s._nt.key) ? widthNow.get(s._nt.key) : s._oW;
-      s.style.width = s._startW + 'px';
+    // ── 3. Glyphs: the one on screen leaves, the new one comes in ───
+    const anims = []; // started below, all at once
+    const leave = (slot, f, from, dir, delay, redirected) => {
+      f.getAnimations().forEach(kill);
+      f.classList.add('nt-out');
+      const to = ty(-dir * T);
+      if (redirected) {
+        // From exactly where it is: no restart, no bounce.
+        const dur = Math.max(120, Math.round(D * 0.7));
+        anims.push([f, [{ transform: `translateY(${from.y}px)`, opacity: from.opacity, filter: from.filter }, { transform: to, opacity: fade ? 0 : from.opacity, filter: 'blur(0px)' }], { duration: dur, easing: EASE_V, fill: 'both' }, true]);
+        return;
+      }
+      const t = { duration: D, delay, fill: 'both' };
+      anims.push([f, this._bounce ? springFrames(dir, T, 0) : [{ transform: ty(0) }, { transform: to }], { ...t, easing: this._bounce ? 'linear' : EASE_V }, true]);
+      if (fade) anims.push([f, [{ opacity: 1, offset: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 0, offset: 1 }], { ...t, easing: 'linear' }]);
+      if (blurR > 0) anims.push([f, blurFrames(f.offsetHeight * blurR), { ...t, easing: 'linear' }]);
+    };
+    const MAX_OUT = 2;
+    for (const w of work) {
+      const { slot, ch, dir, delay, redirect, key } = w;
+      if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), dir, delay, redirect);
+      // Too many glyphs on their way out (a burst of updates): the oldest, by
+      // now nearly gone, goes at once.
+      const out = [...slot.querySelectorAll(':scope > .nt-out')];
+      for (const f of out.slice(0, Math.max(0, out.length - MAX_OUT))) { f.getAnimations().forEach(kill); f.remove(); }
+      slot.querySelector(':scope > .nt-strut')?.remove();
+      const f = slot.appendChild(face(ch));
+      slot._face = f;
+      slot._ch = ch;
+      const t = { duration: D, delay, fill: 'both' };
+      if (redirect || !this._bounce) anims.push([f, [{ transform: ty(dir * T) }, { transform: ty(0) }], { ...t, easing: EASE_V }]);
+      else anims.push([f, springFrames(dir, T, 1), { ...t, easing: 'linear' }]);
+      if (fade) anims.push([f, [{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 1, offset: 1 }], { ...t, easing: 'linear' }]);
+      if (blurR > 0) anims.push([f, null, { ...t, easing: 'linear' }, false, 'blur']);
+    }
+    for (const { slot, key } of newGhosts) {
+      if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), globalUp === false ? -1 : 1, 0, wasMoving.has(key));
+      slot._face = null;
+      slot._ch = null;
+      // Something in flow keeps the ghost on the text's baseline.
+      if (!slot.querySelector(':scope > .nt-strut')) slot.appendChild(face('​', ' nt-strut'));
     }
 
-    // ── FLIP: horizontal deltas (measured with widths locked) ───────
-    const flipList = [];
-    for (const [key, slot] of this._slotMap) {
+    // ── 4. Widths ──────────────────────────────────────────────────
+    // Every slot tweens from the width it has on screen now to the width of the
+    // glyph it ends on: a new place grows from nothing, a ghost shrinks to it.
+    // (A place whose slot was taken off the page by someone else, as when
+    // observe() sees textContent overwritten, has no live width: it keeps its own.)
+    const sized = [];
+    for (const [key, slot] of newMap) sized.push({ slot, from: widthNow.has(key) ? widthNow.get(key) : (work.find(w => w.slot === slot)?.isNew ? 0 : null) });
+    for (const { slot, key } of newGhosts) sized.push({ slot, from: widthNow.get(key) ?? 0, to: 0 });
+    for (const s of sized) if (s.to === undefined) s.to = s.slot.getBoundingClientRect().width;
+    for (const s of sized) if (s.from === null) s.from = s.to;
+    for (const s of sized) s.tween = Math.abs(s.from - s.to) > 0.5;
+    for (const s of sized) if (s.tween) s.slot.style.width = s.from + 'px';
+
+    // ── 5. FLIP: sideways moves, measured with the widths locked ───
+    const flips = [];
+    for (const [key, slot] of [...newMap, ...newGhosts.map(g => [g.key, g.slot])]) {
       if (!oldX.has(key)) continue;
       const dx = oldX.get(key) - slot.getBoundingClientRect().left;
-      if (Math.abs(dx) > 0.5) flipList.push({ slot, dx });
+      if (Math.abs(dx) > 0.5) flips.push([slot, dx]);
     }
 
-    // ── Fire every animation synchronously through WAAPI ────────────
-    // Starting here (rather than after a rAF) means a slot's `anim` handle
-    // exists the instant _animate returns, so a retarget that lands one frame
-    // later always finds a running animation to read and cancel.
-    for (const { slot, dx } of flipList) {
-      slot._flipAnim = slot.animate(
-        [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
-        { duration: D, easing: EASE_H, fill: 'both' },
-      );
+    // ── 6. Start everything at once ────────────────────────────────
+    // Synchronously, so the handles exist the instant set() returns and an
+    // immediate next set() always finds something to read and redirect.
+    for (const [slot, dx] of flips) {
+      slot._flipAnim = slot.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], { duration: D, easing: EASE_H, fill: 'both' });
     }
-    for (const s of widthSlots) {
-      s._widthAnim = s.animate(
-        [{ width: s._startW + 'px' }, { width: s._nW + 'px' }],
-        { duration: D, easing: EASE_H, fill: 'both' },
-      );
+    for (const { slot, from, to, tween } of sized) {
+      if (!tween) continue;
+      slot._widthAnim = slot.animate([{ width: from + 'px' }, { width: to + 'px' }], { duration: D, easing: EASE_H, fill: 'both' });
+      if (slot.classList.contains('nt-ghost')) slot._widthAnim.onfinish = () => slot.remove();
     }
-    for (const s of animSlots) {
-      const nt = s._nt;
-      const { track, up, delay, oldFace, newFace } = nt;
-      const faceH  = s._h || 16;
-      const endPx  = up ? -faceH : 0;
-      const peakPx = blurR > 0 ? faceH * blurR : 0;
-      const contentChanged = nt.oldCh !== nt.newCh;
-
-      // Vertical slide. A retargeted reel glides from its captured position
-      // with a plain ease (a re-aimed spring should settle, not restart its
-      // bounce); a fresh changed reel plays the full spring/ease.
-      let vFrames, vTiming;
-      if (nt.interrupted) {
-        vFrames = [{ transform: `translateY(${nt.carryY}px)` }, { transform: `translateY(${endPx}px)` }];
-        vTiming = { duration: Math.max(120, Math.round(D * 0.7)), delay: 0, easing: EASE_V, fill: 'both' };
-      } else if (this._bounce && !nt.settle) {
-        vFrames = bounceFrames(up);
-        vTiming = { duration: D, delay, easing: 'linear', fill: 'both' };
-      } else {
-        const startPx = up ? 0 : -faceH;
-        vFrames = [{ transform: `translateY(${startPx}px)` }, { transform: `translateY(${endPx}px)` }];
-        vTiming = { duration: D, delay, easing: EASE_V, fill: 'both' };
-      }
-      nt.anim = track.animate(vFrames, vTiming);
-
-      // Motion blur + opacity cross-fade only when the glyph actually changes
-      // (a pure settle keeps the same character, so blurring/fading it would
-      // just flicker).
-      if (contentChanged && peakPx > 0) {
-        nt.blurAnim = track.animate(
-          blurFrames(peakPx),
-          { duration: vTiming.duration, delay: vTiming.delay, easing: 'linear', fill: 'both' },
-        );
-      }
-      if (contentChanged && fade) {
-        nt.oldFaceAnim = oldFace.animate(
-          [{ opacity: 1, offset: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 0, offset: 1 }],
-          { duration: vTiming.duration, delay: vTiming.delay, easing: 'linear', fill: 'both' },
-        );
-        nt.newFaceAnim = newFace.animate(
-          [{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 1, offset: 1 }],
-          { duration: vTiming.duration, delay: vTiming.delay, easing: 'linear', fill: 'both' },
-        );
-      }
+    for (const g of newGhosts) if (!sized.find(s => s.slot === g.slot && s.tween)) g.slot.remove();
+    for (const [f, frames, timing, removeWhenDone, kind] of anims) {
+      const a = f.animate(kind === 'blur' ? blurFrames(f.offsetHeight * blurR) : frames, timing);
+      if (removeWhenDone) a.onfinish = () => f.remove();
     }
 
-    for (const g of ghostSlots) {
-      const shift = globalUp === false ? '100%' : '-100%';
-      g.firstChild.animate(
-        [{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${shift})`, opacity: 0 }],
-        { duration: D, easing: EASE_V, fill: 'both' },
-      );
-      const shrink = g.animate([{ width: g.style.width }, { width: '0px' }], { duration: D, easing: EASE_H, fill: 'both' });
-      shrink.onfinish = () => g.remove();
-    }
-
-    // ── Cleanup after everything finishes ───────────────────────────
+    // ── Clean-up after everything finishes ─────────────────────────
     // Guarded by the generation token: only the most recent _animate ever
     // renders the final static result, so a stale timer can never wipe a newer
-    // in-flight animation (the old value-equality guard failed when a value
-    // repeated). _render is used because it produces a correct static result
-    // even when rAF was throttled in a background tab.
+    // in-flight animation. _render is used because it produces a correct static
+    // result even when timers were throttled in a background tab.
     const maxDelay = Math.max(0, (staggerIdx - 1) * stagger);
     setTimeout(() => {
       if (this._gen === gen) this._render(newVal);
     }, D + maxDelay + 120);
   }
 }
+
 
 export default NumericText;
