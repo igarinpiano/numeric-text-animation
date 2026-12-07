@@ -31,7 +31,8 @@ function injectStyles() {
   s.textContent = `
 .nt-slot{display:inline-block;overflow:hidden;height:1em;line-height:1;will-change:transform,width}
 .nt-track{display:flex;flex-direction:column;will-change:transform,filter}
-.nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}`;
+.nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}
+.nt-ghost{position:absolute;pointer-events:none}`;
   document.head.appendChild(s);
 }
 function bounceFrames(up) {
@@ -58,10 +59,14 @@ function blurFrames(peakPx) {
   ];
 }
 function parseNumeric(s) {
+  const tokens = [];
+  if (s[0] === "-") {
+    tokens.push({ key: "sg", ch: "-" });
+    s = s.slice(1);
+  }
   const dotIdx = s.indexOf(".");
   const intPart = dotIdx >= 0 ? s.slice(0, dotIdx) : s;
   const decPart = dotIdx >= 0 ? s.slice(dotIdx + 1) : "";
-  const tokens = [];
   let place = intPart.replace(/,/g, "").length - 1;
   for (const ch of intPart) {
     if (ch === ",") {
@@ -76,6 +81,24 @@ function parseNumeric(s) {
     [...decPart].forEach((ch, i) => tokens.push({ key: `df${i + 1}`, ch }));
   }
   return tokens;
+}
+function parseTime(s) {
+  const tokens = [];
+  if (s[0] === "-") {
+    tokens.push({ key: "sg", ch: "-" });
+    s = s.slice(1);
+  }
+  const groups = s.split(":");
+  const names = ["s", "m", "h"];
+  groups.forEach((g, gi) => {
+    const unit = names[groups.length - 1 - gi];
+    if (gi > 0) tokens.push({ key: `c${unit}`, ch: ":" });
+    [...g].forEach((ch, i) => tokens.push({ key: `${unit}${g.length - 1 - i}`, ch }));
+  });
+  return tokens;
+}
+function toNumber(v) {
+  return typeof v === "string" ? +v.replace(/,/g, "") : +v;
 }
 function parseString(s) {
   return [...s].map((ch, i) => ({ key: `s${i}`, ch }));
@@ -115,7 +138,9 @@ var NumericText = class _NumericText {
   /**
    * @param {string|Element} target  CSS selector or DOM element
    * @param {object} [options]
-   * @param {'integer'|'decimal'|'string'} [options.type='integer']
+   * @param {'integer'|'decimal'|'time'|'string'} [options.type='integer']
+   *        'time': the value is a number of seconds, shown as M:SS below an
+   *        hour and H:MM:SS from an hour on (countdowns, timers)
    * @param {number}  [options.decimals=0]  decimal places (type:'decimal' only)
    * @param {boolean} [options.bounce=true] true: spring bounce / false: ease only
    * @param {number}  [options.stagger=40]  ms delay per changed character (left→right)
@@ -176,6 +201,7 @@ var NumericText = class _NumericText {
     this._value = value;
     if (prev === null) {
       this._render(value);
+    } else if (this._format(value) === this._format(prev)) {
     } else {
       this._animate(value, prev);
     }
@@ -251,20 +277,35 @@ var NumericText = class _NumericText {
     const nt = new _NumericText(el, options);
     nt.set(el.textContent.trim());
     const observer = new MutationObserver(() => {
+      const external = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+      if (!external) return;
       const raw = el.textContent.trim();
-      if (raw !== String(nt.value)) nt.set(raw);
+      if (nt._format(raw) !== nt._format(nt.value)) nt.set(raw);
+      else {
+        nt._value = raw;
+        nt._render(raw);
+      }
     });
     observer.observe(el, { childList: true, subtree: true, characterData: true });
     return nt;
   }
   // ── Internals ───────────────────────────────────────────────────────────────
   _format(v) {
-    if (this._type === "integer") return Math.round(+v).toLocaleString("en-US");
-    if (this._type === "decimal") return (+v).toFixed(this._decimals);
+    if (this._type === "integer") return Math.round(toNumber(v)).toLocaleString("en-US");
+    if (this._type === "decimal") return toNumber(v).toFixed(this._decimals);
+    if (this._type === "time") {
+      const t = Math.round(toNumber(v));
+      const a = Math.abs(t);
+      const h2 = Math.floor(a / 3600);
+      const m = Math.floor(a % 3600 / 60);
+      const ss = String(a % 60).padStart(2, "0");
+      return (t < 0 ? "-" : "") + (h2 ? `${h2}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`);
+    }
     return String(v);
   }
   _parse(s) {
-    return this._type === "string" ? parseString(s) : parseNumeric(s);
+    if (this._type === "string") return parseString(s);
+    return this._type === "time" ? parseTime(s) : parseNumeric(s);
   }
   /** Cancel every WAAPI handle attached to a slot (idempotent). */
   _cancelSlot(slot) {
@@ -332,19 +373,22 @@ var NumericText = class _NumericText {
     const newKeys = new Set(newTokens.map((t) => t.key));
     const oldMap = new Map(this._parse(oldFmt).map((t) => [t.key, t]));
     const isNum = this._type !== "string";
-    const globalUp = isNum ? +newVal > +oldVal : null;
+    const globalUp = isNum ? toNumber(newVal) > toNumber(oldVal) : null;
     const changed = /* @__PURE__ */ new Set();
     for (const { key, ch } of newTokens) {
       const old = oldMap.get(key);
       if (!old || old.ch !== ch) changed.add(key);
     }
     const oldX = /* @__PURE__ */ new Map();
+    const oldTop = /* @__PURE__ */ new Map();
     const carryY = /* @__PURE__ */ new Map();
     const widthNow = /* @__PURE__ */ new Map();
     const settle = /* @__PURE__ */ new Set();
     for (const [k, slot] of this._slotMap) {
+      if (!slot.isConnected) continue;
       const r = slot.getBoundingClientRect();
       oldX.set(k, r.left);
+      oldTop.set(k, r.top);
       widthNow.set(k, r.width);
       const nt = slot._nt;
       if (nt && nt.track && nt.anim && nt.anim.playState === "running") {
@@ -368,6 +412,7 @@ var NumericText = class _NumericText {
     }
     const preEl = [...el.children].find((c) => c.dataset && c.dataset.ntFix === "pre");
     const sufEl = [...el.children].find((c) => c.dataset && c.dataset.ntFix === "suf");
+    const ghosts = [...el.children].filter((c) => c.classList.contains("nt-ghost"));
     el.innerHTML = "";
     if (this._pre) el.appendChild(preEl || this._makePre());
     this._slotMap.clear();
@@ -394,6 +439,7 @@ var NumericText = class _NumericText {
       this._slotMap.set(key, slot);
     }
     if (this._suf) el.appendChild(sufEl || this._makeSuf());
+    for (const g of ghosts) el.appendChild(g);
     for (const s of animSlots) s._nt.oldFace.style.display = "none";
     for (const s of animSlots) {
       const r = s.getBoundingClientRect();
@@ -414,6 +460,24 @@ var NumericText = class _NumericText {
       if (!oldX.has(key)) continue;
       const dx = oldX.get(key) - slot.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5) flipList.push({ slot, dx });
+    }
+    const leaving = [];
+    for (const [key, old] of oldMap) {
+      if (newKeys.has(key) || !oldX.has(key)) continue;
+      leaving.push({ key, ch: old.ch });
+    }
+    let ghostSlots = [];
+    if (leaving.length) {
+      if (getComputedStyle(el).position === "static") el.style.position = "relative";
+      const box = el.getBoundingClientRect();
+      ghostSlots = leaving.map(({ key, ch }) => {
+        const g = staticSlot(ch);
+        g.classList.add("nt-ghost");
+        g.style.left = oldX.get(key) - box.left - el.clientLeft + "px";
+        g.style.top = oldTop.get(key) - box.top - el.clientTop + "px";
+        el.appendChild(g);
+        return g;
+      });
     }
     for (const { slot, dx } of flipList) {
       slot._flipAnim = slot.animate(
@@ -463,6 +527,15 @@ var NumericText = class _NumericText {
           { duration: vTiming.duration, delay: vTiming.delay, easing: "linear", fill: "both" }
         );
       }
+    }
+    for (const g of ghostSlots) {
+      const face = g.firstChild;
+      const shift = globalUp === false ? "100%" : "-100%";
+      const a = face.animate(
+        [{ transform: "translateY(0)", opacity: 1 }, { transform: `translateY(${shift})`, opacity: 0 }],
+        { duration: D, easing: EASE_V, fill: "both" }
+      );
+      a.onfinish = () => g.remove();
     }
     const maxDelay = Math.max(0, (staggerIdx - 1) * stagger);
     setTimeout(() => {
