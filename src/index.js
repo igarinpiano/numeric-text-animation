@@ -2,7 +2,7 @@
  * NumericText.js
  * SwiftUI-style per-character slide animation for the web.
  * https://github.com/igarinpiano/numeric-text-animation
- * MIT License
+ * Apache License 2.0
  */
 
 // ── CSS (injected once) ───────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ function injectStyles() {
 .nt-slot{display:inline-block;overflow:hidden;height:1em;line-height:1;will-change:transform,width}
 .nt-track{display:flex;flex-direction:column;will-change:transform,filter}
 .nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}
-.nt-ghost{position:absolute;pointer-events:none}`;
+.nt-ghost{pointer-events:none}`;
   document.head.appendChild(s);
 }
 
@@ -116,14 +116,76 @@ function parseTime(s) {
   return tokens;
 }
 
+/**
+ * Line up two strings for a `type: 'string'` change, so that only what really
+ * changed moves. Both are cut into runs of digits and runs of anything else;
+ * the runs are matched from the right (a digit run matches any digit run, any
+ * other run only the same text). A matched digit run is keyed by place from
+ * its right end, like a number; matched text keeps its keys, so it stays put;
+ * what lies between two matches is keyed by position and rolls character by
+ * character. "2–3限" → "4限": 3 rolls to 4, "2–" leaves, 限 stays.
+ * Returns [oldTokens, newTokens].
+ */
+function alignStrings(a, b) {
+  const runs = s => (s.match(/\d+|\D+/gu) || []).map(text => ({ text, digit: /\d/u.test(text[0]) }));
+  const A = runs(a), B = runs(b);
+  const same = (x, y) => (x.digit ? y.digit : !y.digit && x.text === y.text);
+  const n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      L[i][j] = same(A[i - 1], B[j - 1]) ? L[i - 1][j - 1] + 1 : Math.max(L[i - 1][j], L[i][j - 1]);
+    }
+  }
+  const pairs = []; // matched [old run, new run], rightmost matches first
+  for (let i = n, j = m; i > 0 && j > 0;) {
+    if (same(A[i - 1], B[j - 1]) && L[i][j] === L[i - 1][j - 1] + 1) { pairs.push([i - 1, j - 1]); i--; j--; }
+    else if (L[i - 1][j] >= L[i][j - 1]) i--;
+    else j--;
+  }
+  pairs.reverse();
+  const oldT = [], newT = [];
+  const between = (g, a0, a1, b0, b1) => {
+    [...A.slice(a0, a1).map(r => r.text).join('')].forEach((ch, i) => oldT.push({ key: `g${g}c${i}`, ch }));
+    [...B.slice(b0, b1).map(r => r.text).join('')].forEach((ch, i) => newT.push({ key: `g${g}c${i}`, ch }));
+  };
+  const matched = (k, run, out) => {
+    const cs = [...run.text];
+    cs.forEach((ch, x) => out.push({ key: run.digit ? `m${k}d${cs.length - 1 - x}` : `m${k}c${x}`, ch }));
+  };
+  let pa = 0, pb = 0;
+  pairs.forEach(([i, j], k) => {
+    between(k, pa, i, pb, j);
+    matched(k, A[i], oldT);
+    matched(k, B[j], newT);
+    pa = i + 1;
+    pb = j + 1;
+  });
+  between(pairs.length, pa, n, pb, m);
+  return [oldT, newT];
+}
+
 /** "1,234" and 1234 both → 1234 (text read back from the page has commas). */
 function toNumber(v) {
   return typeof v === 'string' ? +v.replace(/,/g, '') : +v;
 }
 
-/** Parse a string into keyed character tokens (one key per position). */
+/**
+ * Parse a string into keyed character tokens. The string is cut into runs of
+ * digits and runs of everything else; a digit run is keyed by place from its
+ * right end (like a number) and any other run by position from its left. So
+ * "12月7日" → "12月10日" changes only the day — the 7 becomes 0 and a 1 comes
+ * in — instead of shifting every character after it.
+ */
 function parseString(s) {
-  return [...s].map((ch, i) => ({ key: `s${i}`, ch }));
+  const tokens = [];
+  const runs = s.match(/\d+|\D+/gu) || [];
+  runs.forEach((run, r) => {
+    const chars = [...run];
+    const digits = /\d/u.test(chars[0]);
+    chars.forEach((ch, i) => tokens.push({ key: digits ? `r${r}d${chars.length - 1 - i}` : `r${r}c${i}`, ch }));
+  });
+  return tokens;
 }
 
 // ── DOM helpers ───────────────────────────────────────────────────────────────
@@ -218,8 +280,15 @@ export class NumericText {
   /**
    * Set a new value. First call sets without animation.
    * Subsequent calls animate the transition (interruptible).
+   *
+   * @param {*} value
+   * @param {object} [options]
+   * @param {'up'|'down'} [options.direction] which way every changed character
+   *        moves: 'up' (the new one comes in from below, as when a number grows)
+   *        or 'down'. Without it, numbers follow their value and each character
+   *        of a string follows its own code point.
    */
-  set(value) {
+  set(value, options = {}) {
     const prev = this._value;
     this._value = value;
     if (prev === null) {
@@ -228,7 +297,8 @@ export class NumericText {
       // Nothing visible changes (e.g. a timer re-setting the same second):
       // leave any running animation alone instead of rebuilding under it.
     } else {
-      this._animate(value, prev);
+      const d = options && options.direction;
+      this._animate(value, prev, d === 'up' || d === 'down' ? d : null);
     }
   }
 
@@ -384,7 +454,7 @@ export class NumericText {
     if (this._suf) el.appendChild(this._makeSuf());
   }
 
-  _animate(newVal, oldVal) {
+  _animate(newVal, oldVal, direction = null) {
     const el     = this._el;
     const EASE_H = 'cubic-bezier(.4,0,.2,1)';  // horizontal slides
     const EASE_V = 'cubic-bezier(.34,0,.64,1)'; // vertical glide (retarget)
@@ -408,11 +478,23 @@ export class NumericText {
 
     const newFmt    = this._format(newVal);
     const oldFmt    = this._format(oldVal);
-    const newTokens = this._parse(newFmt);
+    let newTokens, oldTokens;
+    if (this._type === 'string') {
+      // Strings are keyed against each other (alignStrings), so the slots on
+      // screen — one per character of the old value, in order — take the old
+      // tokens' keys for this round.
+      [oldTokens, newTokens] = alignStrings(oldFmt, newFmt);
+      const slots = [...this._slotMap.values()];
+      if (slots.length === oldTokens.length) this._slotMap = new Map(oldTokens.map((t, i) => [t.key, slots[i]]));
+    } else {
+      newTokens = this._parse(newFmt);
+      oldTokens = this._parse(oldFmt);
+    }
     const newKeys   = new Set(newTokens.map(t => t.key));
-    const oldMap    = new Map(this._parse(oldFmt).map(t => [t.key, t]));
+    const oldMap    = new Map(oldTokens.map(t => [t.key, t]));
     const isNum     = this._type !== 'string';
-    const globalUp  = isNum ? (toNumber(newVal) > toNumber(oldVal)) : null;
+    const globalUp  = direction ? direction === 'up'
+      : isNum ? (toNumber(newVal) > toNumber(oldVal)) : null;
 
     // Which characters changed?
     const changed = new Set();
@@ -435,7 +517,6 @@ export class NumericText {
     // producing a bogus FLIP delta that snaps the spacing on a mid-flight
     // retarget. Two passes keeps oldX honest.
     const oldX     = new Map();
-    const oldTop   = new Map();
     const carryY   = new Map();
     const widthNow = new Map(); // live rendered width per key (for symmetric width tween)
     const settle   = new Set();
@@ -446,7 +527,6 @@ export class NumericText {
       if (!slot.isConnected) continue;
       const r = slot.getBoundingClientRect();
       oldX.set(k, r.left);
-      oldTop.set(k, r.top);
       widthNow.set(k, r.width);
       const nt = slot._nt;
       if (nt && nt.track && nt.anim && nt.anim.playState === 'running') {
@@ -505,8 +585,27 @@ export class NumericText {
       el.appendChild(slot);
       this._slotMap.set(key, slot);
     }
-    if (this._suf) el.appendChild(sufEl || this._makeSuf());
-    for (const g of ghosts) el.appendChild(g);
+    const sufNow = this._suf ? (sufEl || this._makeSuf()) : null;
+    if (sufNow) el.appendChild(sufNow);
+
+    // ── Ghosts: characters that are gone in the new value ──────────
+    // They keep their place in the row, shrinking to nothing while they slide
+    // out and fade, so the row — and whatever stands beside it — closes up
+    // smoothly, the way a new character grows from nothing (below). Ghosts
+    // still leaving from an earlier round keep their place too.
+    const placeGhost = (g) => el.insertBefore(g, (g._before && this._slotMap.get(g._before)) || sufNow);
+    for (const g of ghosts) placeGhost(g);
+    const oldKeys = [...oldMap.keys()];
+    const ghostSlots = [];
+    oldKeys.forEach((key, i) => {
+      if (newKeys.has(key) || !oldX.has(key)) return;
+      const g = staticSlot(oldMap.get(key).ch);
+      g.classList.add('nt-ghost');
+      g._before = oldKeys.slice(i + 1).find(k => newKeys.has(k)) || null;
+      g.style.width = widthNow.get(key) + 'px';
+      placeGhost(g);
+      ghostSlots.push(g);
+    });
 
     // ── Width measurement (batched reflows) ─────────────────────────
     // Measure the new glyph's and the old glyph's natural widths *separately*
@@ -520,6 +619,9 @@ export class NumericText {
     for (const s of animSlots) s._nt.newFace.style.display = 'none';
     for (const s of animSlots) s._oW = s.getBoundingClientRect().width;
     for (const s of animSlots) s._nt.newFace.style.display = '';
+    // A character that wasn't there before grows from nothing, rather than from
+    // the width of the blank it rolls in from.
+    for (const s of animSlots) if (!oldMap.has(s._nt.key)) s._oW = 0;
 
     // Slots whose glyph width changes → tween the width so the row reflows
     // smoothly either way. Start from the live width (so a retargeted, still
@@ -539,30 +641,6 @@ export class NumericText {
       if (!oldX.has(key)) continue;
       const dx = oldX.get(key) - slot.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5) flipList.push({ slot, dx });
-    }
-
-    // ── Ghosts: characters that are gone in the new value ──────────
-    // A digit that appears slides in on its reel; one that disappears
-    // (10:00 → 9:59, 1,000 → 999) would otherwise just vanish. Leave a copy
-    // at its old place, out of the layout, sliding out the same way the reel
-    // moves and fading, then drop it.
-    const leaving = [];
-    for (const [key, old] of oldMap) {
-      if (newKeys.has(key) || !oldX.has(key)) continue;
-      leaving.push({ key, ch: old.ch });
-    }
-    let ghostSlots = [];
-    if (leaving.length) {
-      if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
-      const box = el.getBoundingClientRect();
-      ghostSlots = leaving.map(({ key, ch }) => {
-        const g = staticSlot(ch);
-        g.classList.add('nt-ghost');
-        g.style.left = (oldX.get(key) - box.left - el.clientLeft) + 'px';
-        g.style.top  = (oldTop.get(key) - box.top - el.clientTop) + 'px';
-        el.appendChild(g);
-        return g;
-      });
     }
 
     // ── Fire every animation synchronously through WAAPI ────────────
@@ -628,13 +706,13 @@ export class NumericText {
     }
 
     for (const g of ghostSlots) {
-      const face = g.firstChild;
       const shift = globalUp === false ? '100%' : '-100%';
-      const a = face.animate(
+      g.firstChild.animate(
         [{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${shift})`, opacity: 0 }],
         { duration: D, easing: EASE_V, fill: 'both' },
       );
-      a.onfinish = () => g.remove();
+      const shrink = g.animate([{ width: g.style.width }, { width: '0px' }], { duration: D, easing: EASE_H, fill: 'both' });
+      shrink.onfinish = () => g.remove();
     }
 
     // ── Cleanup after everything finishes ───────────────────────────

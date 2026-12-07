@@ -8,7 +8,7 @@ function injectStyles() {
 .nt-slot{display:inline-block;overflow:hidden;height:1em;line-height:1;will-change:transform,width}
 .nt-track{display:flex;flex-direction:column;will-change:transform,filter}
 .nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}
-.nt-ghost{position:absolute;pointer-events:none}`;
+.nt-ghost{pointer-events:none}`;
   document.head.appendChild(s);
 }
 function bounceFrames(up) {
@@ -73,11 +73,59 @@ function parseTime(s) {
   });
   return tokens;
 }
+function alignStrings(a, b) {
+  const runs = (s) => (s.match(/\d+|\D+/gu) || []).map((text) => ({ text, digit: /\d/u.test(text[0]) }));
+  const A = runs(a), B = runs(b);
+  const same = (x, y) => x.digit ? y.digit : !y.digit && x.text === y.text;
+  const n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      L[i][j] = same(A[i - 1], B[j - 1]) ? L[i - 1][j - 1] + 1 : Math.max(L[i - 1][j], L[i][j - 1]);
+    }
+  }
+  const pairs = [];
+  for (let i = n, j = m; i > 0 && j > 0; ) {
+    if (same(A[i - 1], B[j - 1]) && L[i][j] === L[i - 1][j - 1] + 1) {
+      pairs.push([i - 1, j - 1]);
+      i--;
+      j--;
+    } else if (L[i - 1][j] >= L[i][j - 1]) i--;
+    else j--;
+  }
+  pairs.reverse();
+  const oldT = [], newT = [];
+  const between = (g, a0, a1, b0, b1) => {
+    [...A.slice(a0, a1).map((r) => r.text).join("")].forEach((ch, i) => oldT.push({ key: `g${g}c${i}`, ch }));
+    [...B.slice(b0, b1).map((r) => r.text).join("")].forEach((ch, i) => newT.push({ key: `g${g}c${i}`, ch }));
+  };
+  const matched = (k, run, out) => {
+    const cs = [...run.text];
+    cs.forEach((ch, x) => out.push({ key: run.digit ? `m${k}d${cs.length - 1 - x}` : `m${k}c${x}`, ch }));
+  };
+  let pa = 0, pb = 0;
+  pairs.forEach(([i, j], k) => {
+    between(k, pa, i, pb, j);
+    matched(k, A[i], oldT);
+    matched(k, B[j], newT);
+    pa = i + 1;
+    pb = j + 1;
+  });
+  between(pairs.length, pa, n, pb, m);
+  return [oldT, newT];
+}
 function toNumber(v) {
   return typeof v === "string" ? +v.replace(/,/g, "") : +v;
 }
 function parseString(s) {
-  return [...s].map((ch, i) => ({ key: `s${i}`, ch }));
+  const tokens = [];
+  const runs = s.match(/\d+|\D+/gu) || [];
+  runs.forEach((run, r) => {
+    const chars = [...run];
+    const digits = /\d/u.test(chars[0]);
+    chars.forEach((ch, i) => tokens.push({ key: digits ? `r${r}d${chars.length - 1 - i}` : `r${r}c${i}`, ch }));
+  });
+  return tokens;
 }
 function h(tag, cls) {
   const el = document.createElement(tag);
@@ -171,15 +219,23 @@ var NumericText = class _NumericText {
   /**
    * Set a new value. First call sets without animation.
    * Subsequent calls animate the transition (interruptible).
+   *
+   * @param {*} value
+   * @param {object} [options]
+   * @param {'up'|'down'} [options.direction] which way every changed character
+   *        moves: 'up' (the new one comes in from below, as when a number grows)
+   *        or 'down'. Without it, numbers follow their value and each character
+   *        of a string follows its own code point.
    */
-  set(value) {
+  set(value, options = {}) {
     const prev = this._value;
     this._value = value;
     if (prev === null) {
       this._render(value);
     } else if (this._format(value) === this._format(prev)) {
     } else {
-      this._animate(value, prev);
+      const d = options && options.direction;
+      this._animate(value, prev, d === "up" || d === "down" ? d : null);
     }
   }
   /** Get the current value. */
@@ -330,7 +386,7 @@ var NumericText = class _NumericText {
     }
     if (this._suf) el.appendChild(this._makeSuf());
   }
-  _animate(newVal, oldVal) {
+  _animate(newVal, oldVal, direction = null) {
     const el = this._el;
     const EASE_H = "cubic-bezier(.4,0,.2,1)";
     const EASE_V = "cubic-bezier(.34,0,.64,1)";
@@ -345,18 +401,25 @@ var NumericText = class _NumericText {
     const stagger = this._adaptive ? this._stagger * (D / baseD) : this._stagger;
     const newFmt = this._format(newVal);
     const oldFmt = this._format(oldVal);
-    const newTokens = this._parse(newFmt);
+    let newTokens, oldTokens;
+    if (this._type === "string") {
+      [oldTokens, newTokens] = alignStrings(oldFmt, newFmt);
+      const slots = [...this._slotMap.values()];
+      if (slots.length === oldTokens.length) this._slotMap = new Map(oldTokens.map((t, i) => [t.key, slots[i]]));
+    } else {
+      newTokens = this._parse(newFmt);
+      oldTokens = this._parse(oldFmt);
+    }
     const newKeys = new Set(newTokens.map((t) => t.key));
-    const oldMap = new Map(this._parse(oldFmt).map((t) => [t.key, t]));
+    const oldMap = new Map(oldTokens.map((t) => [t.key, t]));
     const isNum = this._type !== "string";
-    const globalUp = isNum ? toNumber(newVal) > toNumber(oldVal) : null;
+    const globalUp = direction ? direction === "up" : isNum ? toNumber(newVal) > toNumber(oldVal) : null;
     const changed = /* @__PURE__ */ new Set();
     for (const { key, ch } of newTokens) {
       const old = oldMap.get(key);
       if (!old || old.ch !== ch) changed.add(key);
     }
     const oldX = /* @__PURE__ */ new Map();
-    const oldTop = /* @__PURE__ */ new Map();
     const carryY = /* @__PURE__ */ new Map();
     const widthNow = /* @__PURE__ */ new Map();
     const settle = /* @__PURE__ */ new Set();
@@ -364,7 +427,6 @@ var NumericText = class _NumericText {
       if (!slot.isConnected) continue;
       const r = slot.getBoundingClientRect();
       oldX.set(k, r.left);
-      oldTop.set(k, r.top);
       widthNow.set(k, r.width);
       const nt = slot._nt;
       if (nt && nt.track && nt.anim && nt.anim.playState === "running") {
@@ -414,8 +476,21 @@ var NumericText = class _NumericText {
       el.appendChild(slot);
       this._slotMap.set(key, slot);
     }
-    if (this._suf) el.appendChild(sufEl || this._makeSuf());
-    for (const g of ghosts) el.appendChild(g);
+    const sufNow = this._suf ? sufEl || this._makeSuf() : null;
+    if (sufNow) el.appendChild(sufNow);
+    const placeGhost = (g) => el.insertBefore(g, g._before && this._slotMap.get(g._before) || sufNow);
+    for (const g of ghosts) placeGhost(g);
+    const oldKeys = [...oldMap.keys()];
+    const ghostSlots = [];
+    oldKeys.forEach((key, i) => {
+      if (newKeys.has(key) || !oldX.has(key)) return;
+      const g = staticSlot(oldMap.get(key).ch);
+      g.classList.add("nt-ghost");
+      g._before = oldKeys.slice(i + 1).find((k) => newKeys.has(k)) || null;
+      g.style.width = widthNow.get(key) + "px";
+      placeGhost(g);
+      ghostSlots.push(g);
+    });
     for (const s of animSlots) s._nt.oldFace.style.display = "none";
     for (const s of animSlots) {
       const r = s.getBoundingClientRect();
@@ -426,6 +501,7 @@ var NumericText = class _NumericText {
     for (const s of animSlots) s._nt.newFace.style.display = "none";
     for (const s of animSlots) s._oW = s.getBoundingClientRect().width;
     for (const s of animSlots) s._nt.newFace.style.display = "";
+    for (const s of animSlots) if (!oldMap.has(s._nt.key)) s._oW = 0;
     const widthSlots = animSlots.filter((s) => Math.abs(s._oW - s._nW) > 0.5);
     for (const s of widthSlots) {
       s._startW = widthNow.has(s._nt.key) ? widthNow.get(s._nt.key) : s._oW;
@@ -436,24 +512,6 @@ var NumericText = class _NumericText {
       if (!oldX.has(key)) continue;
       const dx = oldX.get(key) - slot.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5) flipList.push({ slot, dx });
-    }
-    const leaving = [];
-    for (const [key, old] of oldMap) {
-      if (newKeys.has(key) || !oldX.has(key)) continue;
-      leaving.push({ key, ch: old.ch });
-    }
-    let ghostSlots = [];
-    if (leaving.length) {
-      if (getComputedStyle(el).position === "static") el.style.position = "relative";
-      const box = el.getBoundingClientRect();
-      ghostSlots = leaving.map(({ key, ch }) => {
-        const g = staticSlot(ch);
-        g.classList.add("nt-ghost");
-        g.style.left = oldX.get(key) - box.left - el.clientLeft + "px";
-        g.style.top = oldTop.get(key) - box.top - el.clientTop + "px";
-        el.appendChild(g);
-        return g;
-      });
     }
     for (const { slot, dx } of flipList) {
       slot._flipAnim = slot.animate(
@@ -505,13 +563,13 @@ var NumericText = class _NumericText {
       }
     }
     for (const g of ghostSlots) {
-      const face = g.firstChild;
       const shift = globalUp === false ? "100%" : "-100%";
-      const a = face.animate(
+      g.firstChild.animate(
         [{ transform: "translateY(0)", opacity: 1 }, { transform: `translateY(${shift})`, opacity: 0 }],
         { duration: D, easing: EASE_V, fill: "both" }
       );
-      a.onfinish = () => g.remove();
+      const shrink = g.animate([{ width: g.style.width }, { width: "0px" }], { duration: D, easing: EASE_H, fill: "both" });
+      shrink.onfinish = () => g.remove();
     }
     const maxDelay = Math.max(0, (staggerIdx - 1) * stagger);
     setTimeout(() => {

@@ -79,7 +79,7 @@ nt.set(14800);
 > updates also runs shorter (down to `minDuration`) so the digits stay in step
 > with the incoming values instead of lagging behind.
 
-### `.set(value)`
+### `.set(value, options?)`
 
 Set a new value. First call initialises without animation. Setting a value that
 looks the same as the current one (e.g. a timer re-setting the same second) does
@@ -90,6 +90,24 @@ const left = new NumericText('#countdown', { type: 'time' });
 left.set(600);  // 10:00
 left.set(599);  // 9:59 — every changed digit slides down, the leading 1 slides out
 ```
+
+`options.direction` (`'up'` or `'down'`) makes every changed character move the
+same way: `'up'` brings the new one in from below, as when a number grows. Without
+it, numbers follow their value and each character of a string follows its own code
+point. Use it for text whose order the string can't show — a later date, the next
+item in a list:
+
+```js
+const day = new NumericText('#day', { type: 'string' });
+day.set('12月7日(月)');
+day.set('12月8日(火)', { direction: 'up' });   // a later day: all of it slides up
+```
+
+With `type: 'string'`, the new text is lined up with the old one so that only
+what really changed moves: text that is still there stays put, runs of digits line
+up by place from the right like a number, and only what lies between rolls. So
+`'12月9日'` → `'12月10日'` changes only the day, and `'2–3限'` → `'4限'` rolls the 3
+to a 4 while `2–` leaves and `限` stays.
 
 ### `.configure(options)`
 
@@ -151,6 +169,9 @@ options（すべて省略可。他のオプション名は存在しないので�
     time は値に「秒数」を渡すと、1時間未満は M:SS、1時間以上は H:MM:SS で表示する
     （カウントダウン・タイマー向け。桁の位で比較するので 10:00 → 9:59 も正しく動く）。
     string は文字ごとに独立して比較される（大小比較ができない文字列向け。日本語や絵文字も可）。
+    前の文字列と並べて比べ、残っている文字はそのまま、数字の並びは数値と同じく右からそろえ、
+    その間の違う部分だけが動く（'12月9日' → '12月10日' は日だけ、'2–3限' → '4限' は 3→4 と
+    「2–」が抜けるだけで「限」は動かない）。
   - decimals: number（既定 0）— type:'decimal' のときの小数桁数
   - bounce: boolean（既定 true）— true=バネのようなオーバーシュート、false=イージングのみ
   - stagger: number, ms（既定 40）— 変化した桁ごとの左→右の遅延
@@ -166,8 +187,12 @@ options（すべて省略可。他のオプション名は存在しないので�
   - suf: string（既定 ''）— アニメーションしない接尾辞（例: '円', '%'）
 
 インスタンスメソッド:
-  - .set(value) — 値を更新（アニメーション）。表示が今と同じになる値なら何もしない
+  - .set(value, options?) — 値を更新（アニメーション）。表示が今と同じになる値なら何もしない
     ので、タイマーの毎フレーム・毎秒の呼び出しにそのまま使ってよい
+    options.direction: 'up' | 'down'（省略可）— 変化した文字"全部"を同じ向きに動かす。
+    'up' は新しい文字が下から入る（数値が増えるときの向き）。省略時は、数値は値の増減、
+    string は文字ごとのコードポイントで決まる。日付や「次の項目」など、文字列だけでは
+    前後が分からないものに使う。例: day.set('12月8日(火)', { direction: 'up' })
   - .value — 現在の値（getter）
   - .configure(options) — bounce/stagger/duration/adaptive/minDuration/blur/fade のみ
     実行時に変更可能（アニメーションは発火しない）。type/decimals/pre/suf はコンストラクタ
