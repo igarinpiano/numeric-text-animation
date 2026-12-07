@@ -24,13 +24,13 @@ Demo pages (`demo/index.html`, `demo/stress.html`) import `../src/index.js` dire
 
 ```sh
 python3 -m http.server 8123   # from repo root
-# http://localhost:8123/demo/index.html   — full interactive playground ("Signal Lab")
+# http://localhost:8123/demo/index.html   — live demo: drag the big number, tune every option, copy the code
 # http://localhost:8123/demo/stress.html  — retarget/interruption stress test w/ blur/fade/duration sliders
 ```
 
 **Gotcha:** `python3 -m http.server` sends no `Cache-Control` header, so the browser can silently serve a stale cached `src/index.js` after an edit. Hard-reload, or serve with a handler that sends `Cache-Control: no-store`, or cache-bust ad-hoc probes with `import('/src/index.js?v='+Date.now())`.
 
-`demo/index.html` on GitHub Pages imports the repo's own `../src/index.js` (not the jsdelivr CDN build), so the published demo reflects whatever is on the Pages-published branch at the last Pages rebuild — it does not track the npm/CDN release.
+`demo/index.html` uses the device's own fonts (SF Pro / SF Mono on Apple devices via `system-ui` / `ui-monospace`); the one web font, Big Shoulders Display, loads only when its "Condensed" display option is chosen. Keep it that way. `demo/index.html` on GitHub Pages imports the repo's own `../src/index.js` (not the jsdelivr CDN build), so the published demo reflects whatever is on the Pages-published branch at the last Pages rebuild — it does not track the npm/CDN release.
 
 Because animation state depends on `requestAnimationFrame`/WAAPI timelines, a backgrounded tab/window pauses the document timeline and throttles timers — don't trust time-based animation observations made while the page isn't foregrounded. For deterministic frame inspection, drive a `track`'s animation clock manually (`anim.currentTime = ms`, then read `getComputedStyle(track).transform`) rather than waiting on wall-clock timers.
 
