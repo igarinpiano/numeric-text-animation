@@ -76,8 +76,10 @@ nt.set(14800);
 > **Interrupting an animation is safe.** Calling `.set()` again while a previous
 > transition is still running turns the glyph that was coming in around from
 > exactly where it is — its position, opacity and blur — and sends it out, while
-> glyphs already on their way out carry on and the newest comes in. Rapid or
-> chaotic updates never snap, and the newest value always ends fully visible. With `adaptive` on (the default), a fast burst of
+> glyphs already on their way out carry on and the newest comes in. A glyph that
+> has only just started coming in simply takes the newer character, so a fast
+> stream of updates stays readable. Rapid or chaotic updates never snap, and the
+> newest value always ends fully visible. With `adaptive` on (the default), a fast burst of
 > updates also runs shorter (down to `minDuration`) so the digits stay in step
 > with the incoming values instead of lagging behind.
 

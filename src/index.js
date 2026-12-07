@@ -549,7 +549,12 @@ export class NumericText {
       // A glyph redirected mid-flight answers at once; a change from rest
       // takes its turn in the left-to-right stagger.
       const redirect = wasMoving.has(key);
-      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, isNew, delay: redirect ? 0 : (staggerIdx++) * stagger });
+      // A glyph that has only just started coming in (a burst of updates, a
+      // fast drag) takes the newer character in place and carries on: swapping
+      // it for yet another layer that starts from nothing again would keep the
+      // changing places nearly invisible for as long as the updates keep coming.
+      const morph = redirect && now - (slot._since ?? -Infinity) < Math.min(100, D * 0.4);
+      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, morph, isNew, delay: redirect ? 0 : (staggerIdx++) * stagger });
     }
     // Places that are gone become ghosts: they stay in the row, shrinking to
     // nothing while their glyph leaves, so whatever stands beside them closes up
@@ -600,7 +605,8 @@ export class NumericText {
     };
     const MAX_OUT = 2;
     for (const w of work) {
-      const { slot, ch, dir, delay, redirect, key } = w;
+      const { slot, ch, dir, delay, redirect, key, morph } = w;
+      if (morph) { slot._face.textContent = ch; slot._ch = ch; continue; }
       if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), dir, delay, redirect);
       // Too many glyphs on their way out (a burst of updates): the oldest, by
       // now nearly gone, goes at once.
@@ -610,6 +616,7 @@ export class NumericText {
       const f = slot.appendChild(face(ch));
       slot._face = f;
       slot._ch = ch;
+      slot._since = now + delay;
       const t = { duration: D, delay, fill: 'both' };
       if (redirect || !this._bounce) anims.push([f, [{ transform: ty(dir * T) }, { transform: ty(0) }], { ...t, easing: EASE_V }]);
       else anims.push([f, springFrames(dir, T, 1), { ...t, easing: 'linear' }]);
