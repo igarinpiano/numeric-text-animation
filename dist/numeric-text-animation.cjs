@@ -120,8 +120,15 @@ function alignStrings(a, b) {
   pairs.reverse();
   const oldT = [], newT = [];
   const between = (g, a0, a1, b0, b1) => {
-    [...A.slice(a0, a1).map((r) => r.text).join("")].forEach((ch, i) => oldT.push({ key: `g${g}c${i}`, ch }));
-    [...B.slice(b0, b1).map((r) => r.text).join("")].forEach((ch, i) => newT.push({ key: `g${g}c${i}`, ch }));
+    const ca = [...A.slice(a0, a1).map((r) => r.text).join("")];
+    const cb = [...B.slice(b0, b1).map((r) => r.text).join("")];
+    let pre = 0;
+    while (pre < ca.length && pre < cb.length && ca[pre] === cb[pre]) pre++;
+    let suf = 0;
+    while (suf < ca.length - pre && suf < cb.length - pre && ca[ca.length - 1 - suf] === cb[cb.length - 1 - suf]) suf++;
+    const key = (chars, i) => i < pre ? `g${g}p${i}` : i >= chars.length - suf ? `g${g}s${chars.length - 1 - i}` : `g${g}c${i - pre}`;
+    ca.forEach((ch, i) => oldT.push({ key: key(ca, i), ch }));
+    cb.forEach((ch, i) => newT.push({ key: key(cb, i), ch }));
   };
   const matched = (k, run, out) => {
     const cs = [...run.text];
