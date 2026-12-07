@@ -5,26 +5,26 @@ function injectStyles() {
   const s = document.createElement("style");
   s.id = STYLE_ID;
   s.textContent = `
-.nt-slot{display:inline-block;overflow:hidden;height:1em;line-height:1;will-change:transform,width}
-.nt-track{display:flex;flex-direction:column;will-change:transform,filter}
-.nt-face{height:1em;line-height:1em;display:block;white-space:pre;will-change:opacity}
+.nt-slot{display:inline-block;position:relative;height:1em;line-height:1;will-change:transform,width}
+.nt-face{display:block;height:1em;line-height:1em;white-space:pre;text-align:center;will-change:transform,opacity,filter}
+.nt-out{position:absolute;left:0;right:0;top:0;pointer-events:none}
+.nt-strut{visibility:hidden}
+[data-nt-clip=hard]>.nt-slot{overflow:hidden}
+[data-nt-clip=soft]>.nt-slot{-webkit-mask:linear-gradient(transparent,#000 .2em,#000 calc(100% - .2em),transparent) 0 -.45em/100% calc(100% + .9em) no-repeat no-clip;mask:linear-gradient(transparent,#000 .2em,#000 calc(100% - .2em),transparent) 0 -.45em/100% calc(100% + .9em) no-repeat no-clip}
 .nt-ghost{pointer-events:none}`;
   document.head.appendChild(s);
 }
-function bounceFrames(up) {
-  return up ? [
-    { transform: "translateY(0)", easing: "cubic-bezier(.4,0,.55,.9)" },
-    { transform: "translateY(-53%)", easing: "cubic-bezier(.3,0,.7,1)", offset: 0.62 },
-    { transform: "translateY(-48%)", easing: "cubic-bezier(.3,0,.7,1)", offset: 0.78 },
-    { transform: "translateY(-50.5%)", easing: "ease-out", offset: 0.91 },
-    { transform: "translateY(-50%)" }
-  ] : [
-    { transform: "translateY(-50%)", easing: "cubic-bezier(.4,0,.55,.9)" },
-    { transform: "translateY(3%)", easing: "cubic-bezier(.3,0,.7,1)", offset: 0.62 },
-    { transform: "translateY(-2%)", easing: "cubic-bezier(.3,0,.7,1)", offset: 0.78 },
-    { transform: "translateY(.5%)", easing: "ease-out", offset: 0.91 },
-    { transform: "translateY(0)" }
-  ];
+var TRAVEL = { hard: 1, soft: 1, none: 0.55 };
+var SPRING = [
+  { at: 0, k: 0, easing: "cubic-bezier(.4,0,.55,.9)" },
+  { at: 0.62, k: -1.06, easing: "cubic-bezier(.3,0,.7,1)" },
+  { at: 0.78, k: -0.96, easing: "cubic-bezier(.3,0,.7,1)" },
+  { at: 0.91, k: -1.01, easing: "ease-out" },
+  { at: 1, k: -1 }
+];
+var ty = (em) => `translateY(${+em.toFixed(4)}em)`;
+function springFrames(dir, t, from) {
+  return SPRING.map(({ at, k, easing }) => ({ offset: at, transform: ty(dir * t * (from + k)), ...easing ? { easing } : {} }));
 }
 function blurFrames(peakPx) {
   return [
@@ -132,32 +132,29 @@ function h(tag, cls) {
   if (cls) el.className = cls;
   return el;
 }
+function face(ch, cls = "") {
+  const f = h("span", "nt-face" + cls);
+  f.textContent = ch;
+  return f;
+}
 function staticSlot(ch) {
   const slot = h("span", "nt-slot");
-  const face = h("span", "nt-face");
-  face.textContent = ch;
-  slot.appendChild(face);
+  slot._face = slot.appendChild(face(ch));
+  slot._ch = ch;
   return slot;
 }
-function animSlot(oldCh, newCh, up, delay) {
-  const slot = h("span", "nt-slot");
-  const track = h("span", "nt-track");
-  const f1 = h("span", "nt-face");
-  const f2 = h("span", "nt-face");
-  if (up) {
-    f1.textContent = oldCh;
-    f2.textContent = newCh;
-  } else {
-    f1.textContent = newCh;
-    f2.textContent = oldCh;
-    track.style.transform = "translateY(-50%)";
+function glyphState(f) {
+  const cs = getComputedStyle(f);
+  let y = 0;
+  if (cs.transform && cs.transform !== "none") {
+    try {
+      y = new DOMMatrixReadOnly(cs.transform).m42;
+    } catch (_) {
+    }
   }
-  track.appendChild(f1);
-  track.appendChild(f2);
-  slot.appendChild(track);
-  slot._nt = { track, up, delay, newCh, oldCh, oldFace: up ? f1 : f2, newFace: up ? f2 : f1 };
-  return slot;
+  return { y, opacity: +cs.opacity, filter: cs.filter && cs.filter !== "none" ? cs.filter : "blur(0px)" };
 }
+var moving = (f) => !!f && f.getAnimations().some((a) => a.playState !== "finished" && a.playState !== "idle");
 var NumericText = class _NumericText {
   /**
    * @param {string|Element} target  CSS selector or DOM element
@@ -177,6 +174,11 @@ var NumericText = class _NumericText {
    * @param {number}  [options.blur=0.06]   motion-blur peak as a fraction of the
    *                                         text height (0 disables)
    * @param {boolean} [options.fade=true]   cross-fade opacity between old/new glyph
+   * @param {'none'|'soft'|'hard'} [options.clip='none'] how a moving glyph is
+   *        cut off: 'hard' at the edges of its 1em slot; 'soft' fading out a
+   *        little beyond them; 'none' not at all — glyphs only shift about half
+   *        a line while they cross-fade (always, whatever `fade` says), as in
+   *        SwiftUI. Glyphs at rest are clipped only with 'hard'.
    * @param {string}  [options.pre='']       prefix text (not animated)
    * @param {string}  [options.suf='']       suffix text (not animated)
    */
@@ -193,6 +195,7 @@ var NumericText = class _NumericText {
       minDuration = 200,
       blur = 0.06,
       fade = true,
+      clip = "none",
       pre = "",
       suf = ""
     } = options;
@@ -205,6 +208,7 @@ var NumericText = class _NumericText {
     this._minDuration = minDuration;
     this._blur = blur;
     this._fade = fade;
+    this._clip = TRAVEL[clip] ? clip : "none";
     this._pre = pre;
     this._suf = suf;
     this._value = null;
@@ -214,6 +218,7 @@ var NumericText = class _NumericText {
     injectStyles();
     this._el.style.display = "inline-flex";
     this._el.style.alignItems = "baseline";
+    this._el.dataset.ntClip = this._clip;
   }
   // ── Public API ──────────────────────────────────────────────────────────────
   /**
@@ -256,6 +261,7 @@ var NumericText = class _NumericText {
       _blur: options.blur ?? this._blur,
       _fade: options.fade ?? this._fade
     });
+    if (TRAVEL[options.clip]) this._el.dataset.ntClip = this._clip = options.clip;
   }
   // ── Static helpers ──────────────────────────────────────────────────────────
   /**
@@ -287,6 +293,7 @@ var NumericText = class _NumericText {
         minDuration: Number(d.ntMinDuration || 200),
         blur: d.ntBlur !== void 0 ? Number(d.ntBlur) : 0.06,
         fade: d.ntFade !== "false",
+        clip: d.ntClip || "none",
         decimals: Number(d.ntDecimals || 0),
         pre: d.ntPre || "",
         suf: d.ntSuf || ""
@@ -339,7 +346,7 @@ var NumericText = class _NumericText {
     if (this._type === "string") return parseString(s);
     return this._type === "time" ? parseTime(s) : parseNumeric(s);
   }
-  /** Cancel every WAAPI handle attached to a slot (idempotent). */
+  /** Cancel every WAAPI handle attached to a slot and its glyphs (idempotent). */
   _cancelSlot(slot) {
     const kill = (a) => {
       if (a) {
@@ -351,13 +358,7 @@ var NumericText = class _NumericText {
     };
     kill(slot._flipAnim);
     kill(slot._widthAnim);
-    const nt = slot._nt;
-    if (nt) {
-      kill(nt.anim);
-      kill(nt.blurAnim);
-      kill(nt.oldFaceAnim);
-      kill(nt.newFaceAnim);
-    }
+    for (const f of slot.children) f.getAnimations().forEach(kill);
   }
   _makePre() {
     const span = h("span");
@@ -391,8 +392,18 @@ var NumericText = class _NumericText {
     const EASE_H = "cubic-bezier(.4,0,.2,1)";
     const EASE_V = "cubic-bezier(.34,0,.64,1)";
     const blurR = this._blur;
-    const fade = this._fade;
+    const clip = this._clip;
+    const T = TRAVEL[clip];
+    const fade = this._fade || clip === "none";
     const gen = ++this._gen;
+    const kill = (a) => {
+      if (a) {
+        try {
+          a.cancel();
+        } catch (_) {
+        }
+      }
+    };
     const baseD = this._duration;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const gap = now - this._lastSetTime;
@@ -414,162 +425,131 @@ var NumericText = class _NumericText {
     const oldMap = new Map(oldTokens.map((t) => [t.key, t]));
     const isNum = this._type !== "string";
     const globalUp = direction ? direction === "up" : isNum ? toNumber(newVal) > toNumber(oldVal) : null;
-    const changed = /* @__PURE__ */ new Set();
-    for (const { key, ch } of newTokens) {
-      const old = oldMap.get(key);
-      if (!old || old.ch !== ch) changed.add(key);
-    }
-    const oldX = /* @__PURE__ */ new Map();
-    const carryY = /* @__PURE__ */ new Map();
-    const widthNow = /* @__PURE__ */ new Map();
-    const settle = /* @__PURE__ */ new Set();
+    const oldX = /* @__PURE__ */ new Map(), widthNow = /* @__PURE__ */ new Map(), live = /* @__PURE__ */ new Map(), wasMoving = /* @__PURE__ */ new Set();
     for (const [k, slot] of this._slotMap) {
       if (!slot.isConnected) continue;
       const r = slot.getBoundingClientRect();
       oldX.set(k, r.left);
       widthNow.set(k, r.width);
-      const nt = slot._nt;
-      if (nt && nt.track && nt.anim && nt.anim.playState === "running") {
-        const tr = getComputedStyle(nt.track).transform;
-        if (tr && tr !== "none") {
-          try {
-            carryY.set(k, new DOMMatrixReadOnly(tr).m42);
-          } catch (_) {
-          }
-        }
-        if (!changed.has(k) && newKeys.has(k)) settle.add(k);
+      const tok = newTokens.find((t) => t.key === k);
+      if (slot._face && (!tok || tok.ch !== slot._ch)) {
+        live.set(k, glyphState(slot._face));
+        if (moving(slot._face)) wasMoving.add(k);
       }
     }
-    for (const [, slot] of this._slotMap) this._cancelSlot(slot);
-    const animKeys = new Set(changed);
-    for (const k of settle) animKeys.add(k);
+    for (const [, slot] of this._slotMap) {
+      kill(slot._flipAnim);
+      kill(slot._widthAnim);
+      slot.style.width = "";
+    }
+    const newMap = /* @__PURE__ */ new Map();
+    const work = [];
     let staggerIdx = 0;
-    const staggerMap = /* @__PURE__ */ new Map();
-    for (const { key } of newTokens) {
-      if (changed.has(key)) staggerMap.set(key, staggerIdx++);
-    }
-    const preEl = [...el.children].find((c) => c.dataset && c.dataset.ntFix === "pre");
-    const sufEl = [...el.children].find((c) => c.dataset && c.dataset.ntFix === "suf");
-    const ghosts = [...el.children].filter((c) => c.classList.contains("nt-ghost"));
-    el.innerHTML = "";
-    if (this._pre) el.appendChild(preEl || this._makePre());
-    this._slotMap.clear();
-    const animSlots = [];
     for (const { key, ch } of newTokens) {
-      const old = oldMap.get(key);
-      let slot;
-      if (!animKeys.has(key)) {
-        slot = staticSlot(ch);
-      } else {
-        const isSettle = settle.has(key) && !changed.has(key);
-        const oldCh = isSettle ? ch : old?.ch ?? "\u2007";
-        const up = isSettle ? false : globalUp !== null ? globalUp : ch.codePointAt(0) > (old?.ch.codePointAt(0) ?? 0);
-        const delay = (staggerMap.get(key) || 0) * stagger;
-        slot = animSlot(oldCh, ch, up, delay);
-        slot._nt.key = key;
-        slot._nt.settle = isSettle;
-        slot._nt.interrupted = carryY.has(key);
-        slot._nt.carryY = carryY.get(key);
-        if (slot._nt.interrupted) slot._nt.track.style.transform = `translateY(${slot._nt.carryY}px)`;
-        animSlots.push(slot);
+      let slot = this._slotMap.get(key);
+      const isNew = !slot;
+      if (isNew) {
+        slot = h("span", "nt-slot");
+        slot._ch = null;
+        slot._face = null;
       }
-      el.appendChild(slot);
-      this._slotMap.set(key, slot);
+      newMap.set(key, slot);
+      if (slot._ch === ch) continue;
+      const prevCh = slot._ch ?? oldMap.get(key)?.ch ?? "";
+      const up = globalUp !== null ? globalUp : ch.codePointAt(0) > (prevCh.codePointAt(0) ?? 0);
+      const redirect = wasMoving.has(key);
+      work.push({ slot, key, ch, dir: up ? 1 : -1, redirect, isNew, delay: redirect ? 0 : staggerIdx++ * stagger });
     }
-    const sufNow = this._suf ? sufEl || this._makeSuf() : null;
-    if (sufNow) el.appendChild(sufNow);
-    const placeGhost = (g) => el.insertBefore(g, g._before && this._slotMap.get(g._before) || sufNow);
-    for (const g of ghosts) placeGhost(g);
     const oldKeys = [...oldMap.keys()];
-    const ghostSlots = [];
+    const ghosts = [...el.children].filter((c) => c.classList && c.classList.contains("nt-ghost"));
+    const newGhosts = [];
     oldKeys.forEach((key, i) => {
-      if (newKeys.has(key) || !oldX.has(key)) return;
-      const g = staticSlot(oldMap.get(key).ch);
-      g.classList.add("nt-ghost");
-      g._before = oldKeys.slice(i + 1).find((k) => newKeys.has(k)) || null;
-      g.style.width = widthNow.get(key) + "px";
-      placeGhost(g);
-      ghostSlots.push(g);
+      const slot = this._slotMap.get(key);
+      if (newKeys.has(key) || !slot || !slot.isConnected) return;
+      slot.classList.add("nt-ghost");
+      slot._before = oldKeys.slice(i + 1).find((k) => newKeys.has(k)) || null;
+      ghosts.push(slot);
+      newGhosts.push({ slot, key });
     });
-    for (const s of animSlots) s._nt.oldFace.style.display = "none";
-    for (const s of animSlots) {
-      const r = s.getBoundingClientRect();
-      s._nW = r.width;
-      s._h = r.height;
+    const pre = this._pre ? [...el.children].find((c) => c.dataset && c.dataset.ntFix === "pre") || this._makePre() : null;
+    const suf = this._suf ? [...el.children].find((c) => c.dataset && c.dataset.ntFix === "suf") || this._makeSuf() : null;
+    const row = [...newMap.values()];
+    for (const g of ghosts) {
+      const at = g._before ? row.indexOf(newMap.get(g._before)) : -1;
+      row.splice(at < 0 ? row.length : at, 0, g);
     }
-    for (const s of animSlots) s._nt.oldFace.style.display = "";
-    for (const s of animSlots) s._nt.newFace.style.display = "none";
-    for (const s of animSlots) s._oW = s.getBoundingClientRect().width;
-    for (const s of animSlots) s._nt.newFace.style.display = "";
-    for (const s of animSlots) if (!oldMap.has(s._nt.key)) s._oW = 0;
-    const widthSlots = animSlots.filter((s) => Math.abs(s._oW - s._nW) > 0.5);
-    for (const s of widthSlots) {
-      s._startW = widthNow.has(s._nt.key) ? widthNow.get(s._nt.key) : s._oW;
-      s.style.width = s._startW + "px";
+    const want = [pre, ...row, suf].filter(Boolean);
+    const keep = new Set(want);
+    for (const n of [...el.childNodes]) if (!keep.has(n)) n.remove();
+    want.forEach((n, i) => {
+      if (el.childNodes[i] !== n) el.insertBefore(n, el.childNodes[i] || null);
+    });
+    this._slotMap = newMap;
+    const anims = [];
+    const leave = (slot, f, from, dir, delay, redirected) => {
+      f.getAnimations().forEach(kill);
+      f.classList.add("nt-out");
+      const to = ty(-dir * T);
+      if (redirected) {
+        const dur = Math.max(120, Math.round(D * 0.7));
+        anims.push([f, [{ transform: `translateY(${from.y}px)`, opacity: from.opacity, filter: from.filter }, { transform: to, opacity: fade ? 0 : from.opacity, filter: "blur(0px)" }], { duration: dur, easing: EASE_V, fill: "both" }, true]);
+        return;
+      }
+      const t = { duration: D, delay, fill: "both" };
+      anims.push([f, this._bounce ? springFrames(dir, T, 0) : [{ transform: ty(0) }, { transform: to }], { ...t, easing: this._bounce ? "linear" : EASE_V }, true]);
+      if (fade) anims.push([f, [{ opacity: 1, offset: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 0, offset: 1 }], { ...t, easing: "linear" }]);
+      if (blurR > 0) anims.push([f, blurFrames(f.offsetHeight * blurR), { ...t, easing: "linear" }]);
+    };
+    const MAX_OUT = 2;
+    for (const w of work) {
+      const { slot, ch, dir, delay, redirect, key } = w;
+      if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), dir, delay, redirect);
+      const out = [...slot.querySelectorAll(":scope > .nt-out")];
+      for (const f2 of out.slice(0, Math.max(0, out.length - MAX_OUT))) {
+        f2.getAnimations().forEach(kill);
+        f2.remove();
+      }
+      slot.querySelector(":scope > .nt-strut")?.remove();
+      const f = slot.appendChild(face(ch));
+      slot._face = f;
+      slot._ch = ch;
+      const t = { duration: D, delay, fill: "both" };
+      if (redirect || !this._bounce) anims.push([f, [{ transform: ty(dir * T) }, { transform: ty(0) }], { ...t, easing: EASE_V }]);
+      else anims.push([f, springFrames(dir, T, 1), { ...t, easing: "linear" }]);
+      if (fade) anims.push([f, [{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 1, offset: 1 }], { ...t, easing: "linear" }]);
+      if (blurR > 0) anims.push([f, null, { ...t, easing: "linear" }, false, "blur"]);
     }
-    const flipList = [];
-    for (const [key, slot] of this._slotMap) {
+    for (const { slot, key } of newGhosts) {
+      if (slot._face) leave(slot, slot._face, live.get(key) || glyphState(slot._face), globalUp === false ? -1 : 1, 0, wasMoving.has(key));
+      slot._face = null;
+      slot._ch = null;
+      if (!slot.querySelector(":scope > .nt-strut")) slot.appendChild(face("\u200B", " nt-strut"));
+    }
+    const sized = [];
+    for (const [key, slot] of newMap) sized.push({ slot, from: widthNow.has(key) ? widthNow.get(key) : work.find((w) => w.slot === slot)?.isNew ? 0 : null });
+    for (const { slot, key } of newGhosts) sized.push({ slot, from: widthNow.get(key) ?? 0, to: 0 });
+    for (const s of sized) if (s.to === void 0) s.to = s.slot.getBoundingClientRect().width;
+    for (const s of sized) if (s.from === null) s.from = s.to;
+    for (const s of sized) s.tween = Math.abs(s.from - s.to) > 0.5;
+    for (const s of sized) if (s.tween) s.slot.style.width = s.from + "px";
+    const flips = [];
+    for (const [key, slot] of [...newMap, ...newGhosts.map((g) => [g.key, g.slot])]) {
       if (!oldX.has(key)) continue;
       const dx = oldX.get(key) - slot.getBoundingClientRect().left;
-      if (Math.abs(dx) > 0.5) flipList.push({ slot, dx });
+      if (Math.abs(dx) > 0.5) flips.push([slot, dx]);
     }
-    for (const { slot, dx } of flipList) {
-      slot._flipAnim = slot.animate(
-        [{ transform: `translateX(${dx}px)` }, { transform: "translateX(0)" }],
-        { duration: D, easing: EASE_H, fill: "both" }
-      );
+    for (const [slot, dx] of flips) {
+      slot._flipAnim = slot.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0)" }], { duration: D, easing: EASE_H, fill: "both" });
     }
-    for (const s of widthSlots) {
-      s._widthAnim = s.animate(
-        [{ width: s._startW + "px" }, { width: s._nW + "px" }],
-        { duration: D, easing: EASE_H, fill: "both" }
-      );
+    for (const { slot, from, to, tween } of sized) {
+      if (!tween) continue;
+      slot._widthAnim = slot.animate([{ width: from + "px" }, { width: to + "px" }], { duration: D, easing: EASE_H, fill: "both" });
+      if (slot.classList.contains("nt-ghost")) slot._widthAnim.onfinish = () => slot.remove();
     }
-    for (const s of animSlots) {
-      const nt = s._nt;
-      const { track, up, delay, oldFace, newFace } = nt;
-      const faceH = s._h || 16;
-      const endPx = up ? -faceH : 0;
-      const peakPx = blurR > 0 ? faceH * blurR : 0;
-      const contentChanged = nt.oldCh !== nt.newCh;
-      let vFrames, vTiming;
-      if (nt.interrupted) {
-        vFrames = [{ transform: `translateY(${nt.carryY}px)` }, { transform: `translateY(${endPx}px)` }];
-        vTiming = { duration: Math.max(120, Math.round(D * 0.7)), delay: 0, easing: EASE_V, fill: "both" };
-      } else if (this._bounce && !nt.settle) {
-        vFrames = bounceFrames(up);
-        vTiming = { duration: D, delay, easing: "linear", fill: "both" };
-      } else {
-        const startPx = up ? 0 : -faceH;
-        vFrames = [{ transform: `translateY(${startPx}px)` }, { transform: `translateY(${endPx}px)` }];
-        vTiming = { duration: D, delay, easing: EASE_V, fill: "both" };
-      }
-      nt.anim = track.animate(vFrames, vTiming);
-      if (contentChanged && peakPx > 0) {
-        nt.blurAnim = track.animate(
-          blurFrames(peakPx),
-          { duration: vTiming.duration, delay: vTiming.delay, easing: "linear", fill: "both" }
-        );
-      }
-      if (contentChanged && fade) {
-        nt.oldFaceAnim = oldFace.animate(
-          [{ opacity: 1, offset: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 0, offset: 1 }],
-          { duration: vTiming.duration, delay: vTiming.delay, easing: "linear", fill: "both" }
-        );
-        nt.newFaceAnim = newFace.animate(
-          [{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.12 }, { opacity: 1, offset: 0.7 }, { opacity: 1, offset: 1 }],
-          { duration: vTiming.duration, delay: vTiming.delay, easing: "linear", fill: "both" }
-        );
-      }
-    }
-    for (const g of ghostSlots) {
-      const shift = globalUp === false ? "100%" : "-100%";
-      g.firstChild.animate(
-        [{ transform: "translateY(0)", opacity: 1 }, { transform: `translateY(${shift})`, opacity: 0 }],
-        { duration: D, easing: EASE_V, fill: "both" }
-      );
-      const shrink = g.animate([{ width: g.style.width }, { width: "0px" }], { duration: D, easing: EASE_H, fill: "both" });
-      shrink.onfinish = () => g.remove();
+    for (const g of newGhosts) if (!sized.find((s) => s.slot === g.slot && s.tween)) g.slot.remove();
+    for (const [f, frames, timing, removeWhenDone, kind] of anims) {
+      const a = f.animate(kind === "blur" ? blurFrames(f.offsetHeight * blurR) : frames, timing);
+      if (removeWhenDone) a.onfinish = () => f.remove();
     }
     const maxDelay = Math.max(0, (staggerIdx - 1) * stagger);
     setTimeout(() => {
