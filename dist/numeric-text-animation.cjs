@@ -122,13 +122,33 @@ function alignStrings(a, b) {
   const between = (g, a0, a1, b0, b1) => {
     const ca = [...A.slice(a0, a1).map((r) => r.text).join("")];
     const cb = [...B.slice(b0, b1).map((r) => r.text).join("")];
-    let pre = 0;
-    while (pre < ca.length && pre < cb.length && ca[pre] === cb[pre]) pre++;
-    let suf = 0;
-    while (suf < ca.length - pre && suf < cb.length - pre && ca[ca.length - 1 - suf] === cb[cb.length - 1 - suf]) suf++;
-    const key = (chars, i) => i < pre ? `g${g}p${i}` : i >= chars.length - suf ? `g${g}s${chars.length - 1 - i}` : `g${g}c${i - pre}`;
-    ca.forEach((ch, i) => oldT.push({ key: key(ca, i), ch }));
-    cb.forEach((ch, i) => newT.push({ key: key(cb, i), ch }));
+    const n2 = ca.length, m2 = cb.length;
+    const L2 = Array.from({ length: n2 + 1 }, () => new Array(m2 + 1).fill(0));
+    for (let i = 1; i <= n2; i++) for (let j = 1; j <= m2; j++)
+      L2[i][j] = ca[i - 1] === cb[j - 1] ? L2[i - 1][j - 1] + 1 : Math.max(L2[i - 1][j], L2[i][j - 1]);
+    const pairs2 = [];
+    for (let i = n2, j = m2; i > 0 && j > 0; ) {
+      if (ca[i - 1] === cb[j - 1] && L2[i][j] === L2[i - 1][j - 1] + 1) {
+        pairs2.push([i - 1, j - 1]);
+        i--;
+        j--;
+      } else if (L2[i - 1][j] >= L2[i][j - 1]) i--;
+      else j--;
+    }
+    pairs2.reverse();
+    let pa2 = 0, pb2 = 0;
+    const seg = (k, x0, x1, y0, y1) => {
+      for (let i = x0; i < x1; i++) oldT.push({ key: `g${g}x${k}c${i - x0}`, ch: ca[i] });
+      for (let j = y0; j < y1; j++) newT.push({ key: `g${g}x${k}c${j - y0}`, ch: cb[j] });
+    };
+    pairs2.forEach(([i, j], k) => {
+      seg(k, pa2, i, pb2, j);
+      oldT.push({ key: `g${g}m${k}`, ch: ca[i] });
+      newT.push({ key: `g${g}m${k}`, ch: cb[j] });
+      pa2 = i + 1;
+      pb2 = j + 1;
+    });
+    seg(pairs2.length, pa2, n2, pb2, m2);
   };
   const matched = (k, run, out) => {
     const cs = [...run.text];

@@ -124,9 +124,10 @@ function parseTime(s) {
  * changed moves. Both are cut into runs of digits and runs of anything else;
  * the runs are matched from the right (a digit run matches any digit run, any
  * other run only the same text). A matched digit run is keyed by place from
- * its right end, like a number; matched text keeps its keys, so it stays put;
- * what lies between two matches is keyed by position and rolls character by
- * character. "2–3限" → "4限": 3 rolls to 4, "2–" leaves, 限 stays.
+ * its right end, like a number; matched text keeps its keys, so it stays put.
+ * Between two matches, the characters both sides share in order stay too and
+ * the rest rolls (see `between`). "2–3限" → "4限": 3 rolls to 4, "2–" leaves,
+ * 限 stays.
  * Returns [oldTokens, newTokens].
  */
 function alignStrings(a, b) {
@@ -148,20 +149,37 @@ function alignStrings(a, b) {
   }
   pairs.reverse();
   const oldT = [], newT = [];
-  // Between two matches: what both start and end with stays put ("Starts in" →
-  // "Ends in" keeps "s in", "Shinjuku" → "Shibuya" keeps "Shi"); only the rest
-  // rolls, by position. Letters the two share elsewhere are left to roll, so
-  // unrelated words don't keep stray letters standing in odd places.
+  // Between two matched runs, every character the two sides share in the same
+  // order (their longest common subsequence) stays put — "Starts in" → "Ends in"
+  // keeps "s in", "Thursday" → "Tuesday" keeps "T", "u" and "sday" — and those
+  // glide over to their new places while the stretches between them roll, by
+  // position.
   const between = (g, a0, a1, b0, b1) => {
     const ca = [...A.slice(a0, a1).map(r => r.text).join('')];
     const cb = [...B.slice(b0, b1).map(r => r.text).join('')];
-    let pre = 0;
-    while (pre < ca.length && pre < cb.length && ca[pre] === cb[pre]) pre++;
-    let suf = 0;
-    while (suf < ca.length - pre && suf < cb.length - pre && ca[ca.length - 1 - suf] === cb[cb.length - 1 - suf]) suf++;
-    const key = (chars, i) => i < pre ? `g${g}p${i}` : i >= chars.length - suf ? `g${g}s${chars.length - 1 - i}` : `g${g}c${i - pre}`;
-    ca.forEach((ch, i) => oldT.push({ key: key(ca, i), ch }));
-    cb.forEach((ch, i) => newT.push({ key: key(cb, i), ch }));
+    const n = ca.length, m = cb.length;
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++)
+      L[i][j] = ca[i - 1] === cb[j - 1] ? L[i - 1][j - 1] + 1 : Math.max(L[i - 1][j], L[i][j - 1]);
+    const pairs = [];
+    for (let i = n, j = m; i > 0 && j > 0;) {
+      if (ca[i - 1] === cb[j - 1] && L[i][j] === L[i - 1][j - 1] + 1) { pairs.push([i - 1, j - 1]); i--; j--; }
+      else if (L[i - 1][j] >= L[i][j - 1]) i--;
+      else j--;
+    }
+    pairs.reverse();
+    let pa = 0, pb = 0;
+    const seg = (k, x0, x1, y0, y1) => {
+      for (let i = x0; i < x1; i++) oldT.push({ key: `g${g}x${k}c${i - x0}`, ch: ca[i] });
+      for (let j = y0; j < y1; j++) newT.push({ key: `g${g}x${k}c${j - y0}`, ch: cb[j] });
+    };
+    pairs.forEach(([i, j], k) => {
+      seg(k, pa, i, pb, j);
+      oldT.push({ key: `g${g}m${k}`, ch: ca[i] });
+      newT.push({ key: `g${g}m${k}`, ch: cb[j] });
+      pa = i + 1; pb = j + 1;
+    });
+    seg(pairs.length, pa, n, pb, m);
   };
   const matched = (k, run, out) => {
     const cs = [...run.text];
