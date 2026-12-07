@@ -26,7 +26,7 @@ a{color:inherit}
 
 /* ── Hero: the number is the interface ─────────────────────────────── */
 .hero{
-  background:var(--cobalt); color:#fff; min-height:min(88vh,860px);
+  background:var(--cobalt); color:#fff; min-height:min(88vh,860px); overflow-x:clip;
   display:grid; grid-template-rows:auto 1fr auto; padding:22px clamp(18px,4vw,48px) 30px;
 }
 .masthead{display:flex; align-items:baseline; gap:18px; flex-wrap:wrap}
@@ -36,17 +36,19 @@ a{color:inherit}
 .masthead nav a{text-decoration:none; color:var(--on-cobalt-soft)}
 .masthead nav a:hover{color:#fff; text-decoration:underline; text-underline-offset:4px}
 
-.dial-area{display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0 10px; min-width:0}
+.dial-area{position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0 10px; min-width:0}
 .dial{
   display:block; max-width:100%; cursor:ns-resize; touch-action:none; user-select:none; -webkit-user-select:none;
   border-radius:18px; padding:0 .12em; line-height:1;
 }
 .dial[aria-disabled="true"]{cursor:text}
 #stage-value{white-space:nowrap}
-#stage-value.font-system{font:600 clamp(72px,17vw,240px)/1 var(--sans); letter-spacing:-.035em; font-variant-numeric:tabular-nums}
-#stage-value.font-mono{font:500 clamp(58px,14vw,200px)/1 var(--mono); letter-spacing:-.02em}
-#stage-value.font-serif{font:500 clamp(66px,16vw,230px)/1 var(--serif); letter-spacing:-.02em}
-#stage-value.font-condensed{font:600 clamp(84px,21vw,290px)/1 var(--condensed); font-variant-numeric:tabular-nums}
+/* --fit (js) shrinks a value too wide for the screen, such as a long text. */
+.font-system{font:600 calc(clamp(72px,17vw,240px) * var(--fit,1))/1 var(--sans); letter-spacing:-.035em; font-variant-numeric:tabular-nums}
+.font-mono{font:500 calc(clamp(58px,14vw,200px) * var(--fit,1))/1 var(--mono); letter-spacing:-.02em}
+.font-serif{font:500 calc(clamp(66px,16vw,230px) * var(--fit,1))/1 var(--serif); letter-spacing:-.02em}
+.font-condensed{font:600 calc(clamp(84px,21vw,290px) * var(--fit,1))/1 var(--condensed); font-variant-numeric:tabular-nums}
+.measure{position:absolute; left:0; top:0; visibility:hidden; pointer-events:none; white-space:pre; --fit:1}
 #stage-value [data-nt-fix]{opacity:.62}
 .dial-hint{margin:22px 0 0; color:var(--on-cobalt-soft); font-size:15px; text-align:center}
 .dial-hint b{color:#fff; font-weight:600}
@@ -166,6 +168,7 @@ footer .right{margin-left:auto}
     <div class="dial" id="dial" tabindex="0" role="slider" aria-label="Value" aria-describedby="dialHint">
       <span id="stage-value" class="font-system"></span>
     </div>
+    <span class="measure" id="measure" aria-hidden="true"></span>
     <p class="dial-hint" id="dialHint"></p>
   </div>
 
@@ -309,6 +312,8 @@ const DEFAULTS = {
 };
 const state = { ...DEFAULTS };
 const START = { integer: 12580, decimal: 3.14159, time: 605, string: '東京駅' };
+// Each type starts in the face that suits it: decimals line their digits up in SF Mono.
+const TYPE_FONT = { integer: 'system', decimal: 'mono', time: 'system', string: 'system' };
 
 const apiOptions = (s) => ({ type: s.type, decimals: s.decimals, bounce: s.bounce, stagger: s.stagger, duration: s.duration,
   adaptive: s.adaptive, minDuration: s.minDuration, blur: s.blur, fade: s.fade, pre: s.pre, suf: s.suf });
@@ -330,12 +335,32 @@ function buildStage(){
   stageEl.innerHTML = '';
   stageEl.removeAttribute('style');
   stage = new NumericText(stageEl, apiOptions(state));
+  showFont();
+  fit(state.value);
   stage.set(state.value);
   lastSetAt = 0;
-  showFont();
   refreshComposer();
   syncDial();
 }
+
+// The value as it shows on screen, for measuring it.
+function shown(v){
+  if (state.type === 'string') return String(v);
+  if (state.type === 'time') return formatTime(v);
+  if (state.type === 'decimal') return (+v).toFixed(state.decimals);
+  return Math.round(+v).toLocaleString('en-US');
+}
+// Shrinks the number's size when the value would be wider than the screen; at most once
+// per change, before it rolls, so the slide itself never changes size.
+const measure = $('#measure');
+function fit(v){
+  measure.className = 'measure font-' + state.font;
+  measure.textContent = shown(v) + (state.pre + state.suf).replace(/./gu, '\u2009\u2009');
+  const room = $('.dial-area').clientWidth * 0.94;
+  const k = Math.min(1, room / Math.max(1, measure.getBoundingClientRect().width));
+  stageEl.style.setProperty('--fit', k.toFixed(3));
+}
+addEventListener('resize', () => fit(state.value));
 
 function stepOf(){
   if (state.type === 'decimal') return Math.pow(10, -state.decimals);
@@ -359,6 +384,7 @@ function setValue(v, { source } = {}){
   lastSetAt = now;
   lastMs.set(state.adaptive ? Math.round(clamp(gap, state.minDuration, state.duration)) : state.duration);
   const opts = state.direction === 'auto' ? undefined : { direction: state.direction };
+  fit(v);
   stage.set(v, opts);
   if (source !== 'input') syncField();
   syncDial(prev);
@@ -453,6 +479,8 @@ $('#types').addEventListener('click', (e) => {
   if (!b || b.dataset.v === state.type) return;
   state.type = b.dataset.v;
   state.value = START[state.type];
+  state.font = TYPE_FONT[state.type];
+  syncControls();
   buildStage();
   renderCode();
 });
@@ -474,7 +502,7 @@ for (const [name, p] of PRESETS){
   const b = document.createElement('button');
   b.textContent = name;
   b.addEventListener('click', () => {
-    Object.assign(state, p);
+    Object.assign(state, { font: TYPE_FONT[p.type] }, p);
     syncControls();
     buildStage();
     renderCode();
@@ -529,7 +557,7 @@ function segmented(sel, key, after){
   });
 }
 segmented('#seg-direction', 'direction');
-segmented('#seg-font', 'font', showFont);
+segmented('#seg-font', 'font', () => { showFont(); fit(state.value); });
 
 // Condensed is the one face that isn't on the device: fetched the first time it is chosen.
 let condensedLoaded = false;
@@ -540,6 +568,7 @@ function showFont(){
     link.rel = 'stylesheet';
     link.href = 'https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500..700&display=swap';
     document.head.append(link);
+    document.fonts?.load('600 100px "Big Shoulders Display"').then(() => fit(state.value));
   }
   stageEl.className = 'font-' + state.font;
 }
@@ -663,6 +692,7 @@ function loadFromURL(){
     state[k] = typeof d === 'boolean' ? raw === 'true' : typeof d === 'number' && k !== 'value' ? +raw : raw;
   }
   if (!['integer', 'decimal', 'time', 'string'].includes(state.type)) state.type = 'integer';
+  if (!q.has('font')) state.font = TYPE_FONT[state.type] || 'system';
   if (!['system', 'mono', 'serif', 'condensed'].includes(state.font)) state.font = 'system';
   if (!['auto', 'up', 'down'].includes(state.direction)) state.direction = 'auto';
   if (state.type !== 'string') state.value = q.has('value') ? +q.get('value') || 0 : START[state.type];
