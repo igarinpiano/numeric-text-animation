@@ -109,7 +109,10 @@ day.set('12月8日(火)', { direction: 'up' });   // a later day: all of it slid
 
 With `type: 'string'`, the new text is lined up with the old one so that only
 what really changed moves: text that is still there stays put, runs of digits line
-up by place from the right like a number, and only what lies between rolls. So
+up by place from the right like a number, the letters a changed word shares with
+the new one stay too and glide into place (`'Starts in'` → `'Ends in'` keeps
+`s in`, `'Thursday'` → `'Tuesday'` keeps `T`, `u` and `sday`), and only the rest
+rolls. So
 `'12月9日'` → `'12月10日'` changes only the day, and `'2–3限'` → `'4限'` rolls the 3
 to a 4 while `2–` leaves and `限` stays.
 
