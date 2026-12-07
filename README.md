@@ -18,7 +18,7 @@ npm install numeric-text-animation
 - ⚡ Fully **interruptible** — change the value mid-animation and every digit
   glides on from where it was, never snapping to the start or the end
 - ↔️ Proportional-font support — static chars slide horizontally via FLIP
-- 📐 Decimal, integer, and arbitrary string support
+- 📐 Decimal, integer, time (`M:SS` / `H:MM:SS`), and arbitrary string support
 - ⚙️ Zero dependencies — ~3 KB gzip
 
 ---
@@ -60,7 +60,7 @@ nt.set(14800);
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `type` | `'integer'` \| `'decimal'` \| `'string'` | `'integer'` | Value format |
+| `type` | `'integer'` \| `'decimal'` \| `'time'` \| `'string'` | `'integer'` | Value format. `'time'` takes a number of seconds and shows `M:SS` below an hour, `H:MM:SS` from an hour on — for countdowns and timers |
 | `bounce` | `boolean` | `true` | `true` = spring bounce, `false` = ease only |
 | `stagger` | `number` | `40` | ms delay per character (left → right) |
 | `duration` | `number` | `400` | base animation duration in ms |
@@ -81,7 +81,15 @@ nt.set(14800);
 
 ### `.set(value)`
 
-Set a new value. First call initialises without animation.
+Set a new value. First call initialises without animation. Setting a value that
+looks the same as the current one (e.g. a timer re-setting the same second) does
+nothing, so it is safe to call on every frame or tick.
+
+```js
+const left = new NumericText('#countdown', { type: 'time' });
+left.set(600);  // 10:00
+left.set(599);  // 9:59 — every changed digit slides down, the leading 1 slides out
+```
 
 ### `.configure(options)`
 
@@ -138,8 +146,10 @@ defaults so the assistant doesn't invent options that don't exist.
 - target: CSSセレクタ文字列、または DOM要素
 
 options（すべて省略可。他のオプション名は存在しないので使わないこと）:
-  - type: 'integer' | 'decimal' | 'string'（既定 'integer'）
+  - type: 'integer' | 'decimal' | 'time' | 'string'（既定 'integer'）
     integer/decimal は桁の位で比較し、変化した桁"全部"が同じ方向へ動く（オドメーター式）。
+    time は値に「秒数」を渡すと、1時間未満は M:SS、1時間以上は H:MM:SS で表示する
+    （カウントダウン・タイマー向け。桁の位で比較するので 10:00 → 9:59 も正しく動く）。
     string は文字ごとに独立して比較される（大小比較ができない文字列向け。日本語や絵文字も可）。
   - decimals: number（既定 0）— type:'decimal' のときの小数桁数
   - bounce: boolean（既定 true）— true=バネのようなオーバーシュート、false=イージングのみ
@@ -156,7 +166,8 @@ options（すべて省略可。他のオプション名は存在しないので�
   - suf: string（既定 ''）— アニメーションしない接尾辞（例: '円', '%'）
 
 インスタンスメソッド:
-  - .set(value) — 値を更新（アニメーション）
+  - .set(value) — 値を更新（アニメーション）。表示が今と同じになる値なら何もしない
+    ので、タイマーの毎フレーム・毎秒の呼び出しにそのまま使ってよい
   - .value — 現在の値（getter）
   - .configure(options) — bounce/stagger/duration/adaptive/minDuration/blur/fade のみ
     実行時に変更可能（アニメーションは発火しない）。type/decimals/pre/suf はコンストラクタ
