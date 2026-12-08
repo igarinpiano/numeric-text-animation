@@ -20,6 +20,8 @@
 html{background:var(--paper)}
 body{margin:0; font:16px/1.55 var(--sans); color:var(--ink); background:var(--paper); -webkit-font-smoothing:antialiased}
 button,input{font:inherit; color:inherit}
+/* Rapid taps on controls must not trigger double-tap zoom on touch devices. */
+button,input,label{touch-action:manipulation}
 :focus-visible{outline:3px solid var(--cobalt); outline-offset:3px}
 .hero :focus-visible{outline-color:var(--sun)}
 a{color:inherit}

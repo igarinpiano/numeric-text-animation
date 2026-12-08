@@ -17,6 +17,7 @@
     button { background:var(--border); color:var(--text); border:none; border-radius:8px; padding:10px 16px; font-size:13px; cursor:pointer }
     button:hover { background:#333 }
     button.on { background:var(--accent); color:#fff }
+    button, input, label { touch-action:manipulation } /* no double-tap zoom when tapping rapidly */
     .controls { display:flex; gap:10px; margin-bottom:30px; flex-wrap:wrap; align-items:center }
     .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:20px 24px; margin-bottom:14px }
   </style>
