@@ -41,7 +41,9 @@ jobs:
       published: ${{ steps.npm.outputs.published }}
       githead: ${{ steps.npm.outputs.githead }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: ver
         env:
           # スクリプトインジェクション対策: 入力値はシェルに直接展開せず env 経由で渡す
@@ -76,12 +78,16 @@ jobs:
       contents: read
       id-token: write   # OIDC (npm Trusted Publishing) に必要
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+          # Release job: never restore a package-manager cache.
+          package-manager-cache: false
 
       # Trusted Publishing (OIDC) は npm >= 11.5.0 が必要。Node に同梱の npm が
       # それより古い場合に備えて最新へ更新しておく。
@@ -111,7 +117,7 @@ jobs:
     permissions:
       contents: write   # タグの push に必要
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # gitHead が HEAD より前のコミットでもタグを付けられるように
       - name: Tag v${{ needs.check-version.outputs.version }}
